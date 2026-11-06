@@ -6,6 +6,7 @@ import type { MessageKey } from './en';
  * tool names, the VETO wordmark) are never translated.
  */
 export const zhCN: Record<MessageKey, string> = {
+  "notice.dismiss": "关闭提示",
   "pluginFrontend.failed": "插件界面加载失败。",
   "pluginFrontend.retry": "重试",
   "pluginReference.unavailable": "已过期或不可用",
@@ -53,7 +54,7 @@ export const zhCN: Record<MessageKey, string> = {
   "plugins.environmentWarning": "继续后，工具调用、服务商和插件功能可能失败。即使继续，缺失的能力也不会变为可用。",
   "plugins.environmentHistory": "无需继续也可以查看完整会话历史。",
   "plugins.environmentContinue": "仍要在缺少插件时继续",
-  "plugins.environmentReason.AVAILABLE": "可用",
+  "plugins.environmentReason.AVAILABLE": "已加载",
   "plugins.environmentReason.ABSENT": "插件包未安装",
   "plugins.environmentReason.DISABLED": "后端启动时未启用此插件",
   "plugins.environmentReason.DECLINED": "插件未能启动",
@@ -62,16 +63,14 @@ export const zhCN: Record<MessageKey, string> = {
   "pluginManagement.state": "生命周期",
   "pluginManagement.digest": "包 SHA-256",
   "plugins.manage": "插件管理",
-  "plugins.label": "插件上下文",
-  "plugins.loading": "正在加载插件上下文…",
-  "plugins.failed": "无法加载插件上下文",
-  "plugins.unavailable": "暂无插件上下文信息",
-  "plugins.count": "插件 {count}",
+  "plugins.noTools": "不提供工具",
   "plugins.tools": "工具 {count}",
-  "plugins.lastRequest": "最近一次模型请求",
-  "plugins.available": "此代理可用",
+  "plugins.label": "会话插件",
+  "plugins.loading": "正在加载会话插件…",
+  "plugins.failed": "会话插件加载失败",
+  "plugins.count": "插件 {count}",
   "plugins.stale": "等待更新",
-  "plugins.empty": "此上下文中没有插件工具。",
+  "plugins.empty": "此会话未绑定插件。",
 
   'conversation.responseRetries': '响应重试：{count}',
   'usage.totalShort': '用量',
@@ -143,7 +142,7 @@ export const zhCN: Record<MessageKey, string> = {
   'conversation.agentReadOnly': '此 Agent 为只读，无法直接接收用户指令。',
   'conversation.messageAgent': '向此 Agent 发送消息',
   'conversation.agentQueueNote': '消息将在此 Agent 当前工作结束后执行。',
-  'conversation.agentQueued': '消息已加入此 Agent 的队列。',
+  'conversation.agentQueued': '已提交。',
   'conversation.agentSendFailed': '消息发送失败，请重试。',
   'conversation.viewAgent': '查看对话',
   'agents.details': '生命周期记录',
@@ -188,6 +187,7 @@ export const zhCN: Record<MessageKey, string> = {
   'agents.role.LEADER': 'Leader',
   'agents.role.MATE': 'Mate',
   'tool.rawResult': '原始结果',
+  'tool.showMoreResult': '显示更多（剩余 {count} 个字符）',
   'tool.rawArguments': '完整参数',
   // ---- App shell ----
   'app.loading': '正在载入控制台…',
@@ -208,15 +208,16 @@ export const zhCN: Record<MessageKey, string> = {
 
   // ---- Backend connection ----
   'backend.connection': '后端连接',
-  'backend.port': '后端端口',
-  'login.waitingHint': '启动后端，或在上方输入对应端口。连接恢复后将自动显示登录入口。',
+  'backend.connect': '连接',
+  'backend.address': '后端地址',
+  'login.waitingHint': '启动后端，或检查上方的服务地址。连接成功后将自动显示登录入口。',
   'login.waitingTitle': '连接成功后即可登录',
   'login.entranceHint': '连接你的 Veto 后端，进入工作空间。',
-  'backend.invalid': '端口无效',
+  'backend.invalid': '地址无效',
   'backend.offline': '暂时无法连接后端',
   'backend.online': '已连接',
   'backend.checking': '正在检测',
-  'backend.invalidPort': '请输入 1 到 65535 之间的端口。',
+  'backend.invalidAddress': '请输入 HTTPS 服务地址；本机地址也可使用 HTTP。',
 
   // ---- StatusBar ----
   'status.toggleRail': '切换会话列表',
@@ -226,9 +227,8 @@ export const zhCN: Record<MessageKey, string> = {
   "status.busConnecting": "正在连接",
   "status.busReconnecting": "正在重新连接",
   "status.busDisconnected": "连接已断开",
-  'status.busActivityAria': '{status}——最近总线活动',
-  'status.busActivity': '总线活动',
-  'status.busEmpty': '没有未匹配的帧。总线上的消息都已有归属。',
+  'status.busActivityAria': '{status}——通知',
+  'status.busActivity': '通知',
   'status.signOut': '退出登录',
 
   // ---- SessionRail ----
@@ -385,7 +385,7 @@ export const zhCN: Record<MessageKey, string> = {
   // ---- Composer ----
   'composer.placeholderDisabled': '请先选择一个会话。',
   'composer.placeholder': '输入消息…（Enter 发送，Shift+Enter 换行）',
-  'composer.cancel': '取消',
+  'composer.declineApprovals': '拒绝待审批操作',
   'composer.status.noSession': '未选择会话',
   'composer.status.offline': '连接不可用',
   'composer.status.waiting': '等待你的回应',
@@ -396,7 +396,6 @@ export const zhCN: Record<MessageKey, string> = {
   'error.promptUnconfirmed': '无法确认是否提交成功，草稿已保留。请先检查会话记录，再决定是否重新发送。',
   'composer.status.sending': '正在提交',
   'composer.send': '发送',
-  'composer.cancelNote': '取消会拒绝所有待裁决的审批（失效安全）并停止在此窗口等待——正在运行的回合仍可能在后端收尾。',
 
   // ---- InspectorPanel ----
   'inspector.patterns': '模式',
@@ -476,25 +475,6 @@ export const zhCN: Record<MessageKey, string> = {
   'patterns.delete': '删除',
   'patterns.keep': '保留',
 
-  // ---- TasksTab ----
-  'tasks.back': '← 返回任务列表',
-  'tasks.source': '来源',
-  'tasks.target': '目标',
-  'tasks.created': '创建时间',
-  'tasks.updated': '更新时间',
-  'tasks.parameters': '参数',
-  'tasks.dependencies': '依赖',
-  'tasks.cancelConfirm': '取消此任务？',
-  'tasks.cancelling': '正在取消…',
-  'tasks.cancelTask': '取消任务',
-  'tasks.keep': '保留',
-  'tasks.refresh': '刷新',
-  'tasks.loading': '正在加载任务…',
-  'tasks.empty': '暂无任务。后端会在代理工作时创建任务。',
-  'tasks.colId': 'ID',
-  'tasks.colType': '类型',
-  'tasks.colStatus': '状态',
-  'tasks.colCreated': '创建时间',
 
   // ---- CodeHighlight ----
   'code.copy': '复制',
@@ -519,10 +499,10 @@ export const zhCN: Record<MessageKey, string> = {
   'code.copied': '已复制',
 
   // ---- Client-generated errors ----
-  'error.backendUnreachable': '无法连接 {port} 端口上的后端。请检查端口并启动 veto-core，然后重试。',
+  'error.backendUnreachable': '无法连接后端 {address}。请检查地址并启动 veto-core，然后重试。',
   'error.requestFailed': '请求失败（HTTP {status}）',
-  'error.promptCancelled': '取消等待请求已处理；运行中的任务仍可能继续。',
-  'error.cancelUnconfirmed': '无法确认取消结果。请检查当前状态后重试。',
+  'approval.declineConfirmed': '已拒绝待审批操作。这不会停止 Agent 的任务。',
+  'approval.declineUnconfirmed': '无法确认审批拒绝结果，请检查待审批操作后重试。',
   'error.backendRestarted': '后端已重启——请重新登录。',
   'error.passwordTooShort': '密码至少需要 {min} 个字符。',
 };

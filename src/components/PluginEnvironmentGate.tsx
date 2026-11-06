@@ -23,7 +23,7 @@ export default function PluginEnvironmentGate({ environment }: { environment: Se
     <h2 id="plugin-environment-warning" className="text-sm font-medium text-paper">{t('plugins.environmentWarningTitle')}</h2>
     <p className="mt-1 text-xs leading-5 text-dim">{t('plugins.environmentWarning')}</p>
     <ul className="mt-2 space-y-1 text-xs text-paper">{environment.missing.map(plugin => <li key={`${plugin.id}-${plugin.revision}`}>
-      <span className="font-mono">{plugin.id}</span>{plugin.availability && plugin.availability !== 'AVAILABLE' ? <span className="text-dim"> · {t(reasonKeys[plugin.availability])}</span> : null}
+      <span title={plugin.id}>{plugin.name}</span>{plugin.availability && plugin.availability !== 'AVAILABLE' ? <span className="text-dim"> · {t(reasonKeys[plugin.availability])}</span> : null}
     </li>)}</ul>
     <p className="mt-1 text-xs leading-5 text-dim">{t('plugins.environmentHistory')}</p>
     <button type="button" onClick={environment.acknowledge} className="ui-button mt-3 rounded-md border border-amber-400/60 px-3 py-2 text-xs font-medium text-paper hover:bg-amber-400/10">

@@ -1,14 +1,14 @@
 import BusyIndicator from './BusyIndicator';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
-import { getBackendPort } from '../config/backend';
+import { getBackendAddress } from '../config/backend';
 import { browseFs, createFsDirectory } from '../api/endpoints';
 import type { FsBrowseResponse } from '../api/types';
 import { useI18n, type Translate } from '../i18n/I18nContext';
 import Modal from './Modal';
 
 function errorText(error: unknown, t: Translate): string {
-  return error instanceof ApiError ? error.message : t('error.backendUnreachable', { port: getBackendPort() });
+  return error instanceof ApiError ? error.message : t('error.backendUnreachable', { address: getBackendAddress() });
 }
 
 export default function WorkspacePicker({ onSelect, onClose }: {

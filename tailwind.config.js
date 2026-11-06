@@ -21,6 +21,7 @@ export default {
         verdict: 'rgb(var(--verdict) / <alpha-value>)', // red — blocked / veto semantics ONLY
         pass: 'rgb(var(--pass) / <alpha-value>)',     // green — pass semantics ONLY
         tone: {
+          red: 'rgb(var(--tone-red) / <alpha-value>)',
           slate: 'rgb(var(--tone-slate) / <alpha-value>)',
           violet: 'rgb(var(--tone-violet) / <alpha-value>)',
           sky: 'rgb(var(--tone-sky) / <alpha-value>)',

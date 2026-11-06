@@ -3,7 +3,7 @@ import { useI18n } from '../../i18n/I18nContext';
 import type { Lang } from '../../i18n/I18nContext';
 import { setTheme, useTheme } from '../../lib/theme';
 import type { Theme } from '../../lib/theme';
-import BackendPortControl from '../BackendPortControl';
+import BackendAddressControl from '../BackendAddressControl';
 
 /**
  * PreferencesSection — the ONE canonical surface for the everyday UI
@@ -72,7 +72,7 @@ const PreferencesSection: React.FC = () => {
         <Segment options={themes} value={theme} onChange={setTheme} ariaLabel={t('prefs.theme')} />
       </div>
       <div className="bg-panel border border-rule rounded-lg p-3">
-        <BackendPortControl />
+        <BackendAddressControl />
       </div>
     </div>
   );

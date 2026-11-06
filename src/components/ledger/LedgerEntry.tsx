@@ -7,6 +7,7 @@ import RoundUsage from '../RoundUsage';
 import ToolOriginTag from '../ToolOriginTag';
 import EntryIcon from './EntryIcon';
 import ToolConversationDetails from './ToolConversationDetails';
+import { PlainResultBody } from './ToolCards';
 import { useToolHeader } from '../plugins/FrontendPlugins';
 import ActivityMark from '../VetoMark';
 import React, { useId, useState } from 'react';
@@ -95,9 +96,9 @@ const LedgerEntry: React.FC<LedgerEntryProps> = ({ entry, toolRunning = entry.li
           </div>
           {result?.success === false && <div role="alert" className="space-y-2 border-t border-verdict/30 px-3 py-3">
             <p className="font-medium text-verdict">{t('tool.execution.failed')}{result.errorCode ? ` · ${result.errorCode}` : ''}</p>
-            <pre className="whitespace-pre-wrap break-words font-mono text-xs text-paper">{result.text.trim() === '' ? t('tool.failureNoDetail') : result.text}</pre>
+            <PlainResultBody text={result.text.trim() === '' ? t('tool.failureNoDetail') : result.text} />
           </div>}
-          {entry.kind === 'tool_call' && <ToolConversationDetails toolName={entry.toolName ?? ''} args={entry.args} pluginId={entry.pluginId} localId={entry.localId} result={result} />}
+          <ToolConversationDetails toolName={entry.toolName} args={entry.args} pluginId={entry.pluginId} localId={entry.localId} result={result} />
           {result === undefined && !toolRunning && <p className="border-t border-rule/60 px-3 py-2 text-dim">{status}</p>}
 
         </div>

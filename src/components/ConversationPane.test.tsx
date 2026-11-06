@@ -1,4 +1,5 @@
 import { resetSessionResources, sessionResources } from '../state/sessionResources';
+import { apiRequest } from '../api/client';
 import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -7,9 +8,10 @@ import ConversationPane from './ConversationPane';
 import SessionAgents from './SessionAgents';
 import { getSessionRecords, listSessionAgents } from '../api/endpoints';
 
+vi.mock('../api/client', async importOriginal => ({ ...await importOriginal<typeof import('../api/client')>(), apiRequest: vi.fn() }));
 vi.mock('../plugins/runtime', () => ({ frontendModules: vi.fn().mockResolvedValue([]), loadFrontend: vi.fn() }));
-vi.mock('../api/endpoints', () => ({ getSessionRecords: vi.fn(), listSessionAgents: vi.fn(), sendAgentPrompt: vi.fn() }));
-vi.mock('../state/SessionContext', () => ({ useSessions: () => ({ currentName: 'session', pending: false, sessions: [{ name: 'session', primaryAgentId: 'primary' }] }) }));
+vi.mock('../api/endpoints', () => ({ getSessionRecords: vi.fn(), listSessionAgents: vi.fn() }));
+vi.mock('../state/SessionContext', () => ({ useSessions: () => ({ currentName: 'session', pending: false, sessions: [{ id: 's', name: 'session', primaryAgentId: 'primary' }] }) }));
 vi.mock('./ledger/LedgerStream', () => ({ default: () => <div>Live primary conversation</div> }));
 vi.mock('./Composer', () => ({ default: () => <textarea aria-label="Send message" className="resize-none" /> }));
 
@@ -20,6 +22,7 @@ function Flow() {
 
 beforeEach(() => {
   localStorage.clear();
+  vi.mocked(apiRequest).mockResolvedValue([{ id: 'top.focess.llm-providers', name: 'LLM Providers', tools: [], version: '1.0.100', revision: 'pinned', available: true }]);
   vi.mocked(listSessionAgents).mockResolvedValue(['primary', 'child'].map((id) => ({ id, name: id, role: 'STANDALONE', state: 'IDLE', live: true, parentAgentId: id === 'child' ? 'primary' : null, parentCallId: id === 'child' ? 'call' : null, createdAt: null, startedAt: null, endedAt: null })));
   const record = { timestamp: '', active: true, rewoundByTurnNumber: 0, rewoundRecords: 0 };
   vi.mocked(getSessionRecords).mockResolvedValue({
@@ -60,7 +63,7 @@ it('shows direct input only for live agents that explicitly enable interaction',
   expect(await screen.findByRole('textbox', { name: 'Message this agent' })).toBeInTheDocument();
   view.unmount();
   vi.mocked(listSessionAgents).mockResolvedValue(agents.map(agent => ({ ...agent, userInteractionEnabled: true, live: false })));
-  sessionResources('session').agents.invalidate();
+  sessionResources('session', 's').agents.invalidate();
   render(<I18nProvider><ConversationPane selectedAgent="child" /></I18nProvider>);
   await waitFor(() => expect(screen.queryByRole('textbox')).not.toBeInTheDocument());
   await screen.findByText('Child answer');
@@ -104,11 +107,11 @@ it('keeps recovery guidance scoped to the selected agent and clears it after ref
   expect(screen.queryByRole('status', { name: '' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'View conversation: child' }));
   vi.mocked(listSessionAgents).mockRejectedValue(new Error('offline'));
-  act(() => sessionResources('session').agents.invalidate());
+  act(() => sessionResources('session', 's').agents.invalidate());
   await screen.findAllByRole('alert');
   expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Last known state');
   vi.mocked(listSessionAgents).mockResolvedValue(agents);
-  act(() => sessionResources('session').agents.invalidate());
+  act(() => sessionResources('session', 's').agents.invalidate());
   await waitFor(() => expect(screen.queryByRole('status', { name: '' })).not.toBeInTheDocument());
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
@@ -156,15 +159,14 @@ it('counts recoverable response errors per agent without stopped-run cards', asy
   expect(screen.queryByText('Execution failed')).not.toBeInTheDocument();
 });
 
-it('switches plugin context with the selected agent instead of showing the installed total', async () => {
+it('keeps persisted session plugins visible for dormant agents and across agent selection', async () => {
   const agents = await listSessionAgents('session');
-  vi.mocked(listSessionAgents).mockResolvedValue(agents.map(agent => ({ ...agent,
-    pluginContext: { lastRequest: true, plugins: agent.id === 'primary'
-      ? [{ id: 'text', version: '0.1.0', tools: ['plugin_text__length'] }] : [] },
-  })));
+  vi.mocked(listSessionAgents).mockResolvedValue(agents.map(agent => ({ ...agent, live: false, state: null })));
   render(<Flow />);
   expect(await screen.findByText('Plugins 1')).toBeInTheDocument();
+  expect(apiRequest).toHaveBeenCalledWith('/api/sessions/session/plugins', expect.anything());
+  expect(screen.getByText('top.focess.llm-providers')).toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: 'View conversation: child' }));
-  expect(screen.getByText('Plugins 0')).toBeInTheDocument();
-  expect(screen.queryByText('Plugins 1')).not.toBeInTheDocument();
+  expect(screen.getByText('Plugins 1')).toBeInTheDocument();
+  expect(screen.getByText('top.focess.llm-providers')).toBeInTheDocument();
 });

@@ -8,9 +8,9 @@ import { ApiError } from '../api/client';
 import { browseFs } from '../api/endpoints';
 import type { SessionEntity } from '../api/types';
 
-const { create, state } = vi.hoisted(() => ({ create: vi.fn(), state: { sessions: [] as SessionEntity[] } }));
+const { create, remove, state } = vi.hoisted(() => ({ create: vi.fn(), remove: vi.fn(), state: { sessions: [] as SessionEntity[] } }));
 vi.mock('../state/SessionContext', () => ({
-  useSessions: () => ({ sessions: state.sessions, currentName: null, select: vi.fn(), create, remove: vi.fn(), sessionStates: {} }),
+  useSessions: () => ({ sessions: state.sessions, currentName: null, select: vi.fn(), create, remove, sessionStates: {} }),
 }));
 vi.mock('../api/endpoints', () => ({
   browseFs: vi.fn(),
@@ -31,6 +31,7 @@ describe('workspace cards and new session page', () => {
     localStorage.clear();
     state.sessions = [];
     create.mockReset().mockResolvedValue(undefined);
+    remove.mockReset().mockResolvedValue(undefined);
     // jsdom has no native dialog implementation; browser QA covers top-layer behavior.
     HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
     HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
@@ -62,8 +63,8 @@ describe('workspace cards and new session page', () => {
 
   it('marks only sessions with additional tool-result information', () => {
     state.sessions = [
-      { id: 'detailed', name: 'Detailed session', owner: 'admin', workspaceRoots: 'D:/project', currentWorkspaceRootIndex: 0, primaryAgentId: null, toolResultPresentation: 'DETAILED', createdAt: 0, lastActiveAt: 1000 },
-      { id: 'basic', name: 'Basic session', owner: 'admin', workspaceRoots: 'D:/project', currentWorkspaceRootIndex: 0, primaryAgentId: null, toolResultPresentation: 'BASIC', createdAt: 0, lastActiveAt: 1000 },
+      { id: 'detailed', name: 'Detailed session', userId: '00000000-0000-0000-0000-000000000003', workspaceRoots: 'D:/project', currentWorkspaceRootIndex: 0, primaryAgentId: null, toolResultPresentation: 'DETAILED', createdAt: 0, lastActiveAt: 1000 },
+      { id: 'basic', name: 'Basic session', userId: '00000000-0000-0000-0000-000000000003', workspaceRoots: 'D:/project', currentWorkspaceRootIndex: 0, primaryAgentId: null, toolResultPresentation: 'BASIC', createdAt: 0, lastActiveAt: 1000 },
     ];
     render(<I18nProvider><SessionFlow /></I18nProvider>);
     const detailed = screen.getByText('Detailed session').closest('li')!;
@@ -73,9 +74,22 @@ describe('workspace cards and new session page', () => {
     expect(screen.queryByRole('img', { name: 'Plan execution' })).not.toBeInTheDocument();
   });
 
+  it('deletes only the selected ID when names match across workspaces', async () => {
+    state.sessions = ['one', 'two'].map((id) => ({
+      id, name: 'same', userId: '00000000-0000-0000-0000-000000000003', workspaceRoots: `D:/${id}`, currentWorkspaceRootIndex: 0,
+      primaryAgentId: null, toolResultPresentation: 'BASIC', createdAt: 0, lastActiveAt: 1000,
+    }));
+    render(<I18nProvider><SessionFlow /></I18nProvider>);
+    const rows = screen.getAllByText('same').map((label) => label.closest('li')!);
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Delete session same' }));
+    expect(within(rows[1]).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('one'));
+  });
+
   it('groups sessions under collapsible workspace headings', () => {
     state.sessions = ['first', 'second'].map((name) => ({
-      id: name, name, owner: 'admin', workspaceRoots: 'D:/project', currentWorkspaceRootIndex: 0, primaryAgentId: null,
+      id: name, name, userId: '00000000-0000-0000-0000-000000000003', workspaceRoots: 'D:/project', currentWorkspaceRootIndex: 0, primaryAgentId: null,
       toolResultPresentation: 'BASIC', createdAt: 0, lastActiveAt: 1000,
     }));
     render(<I18nProvider><SessionFlow /></I18nProvider>);
@@ -157,12 +171,12 @@ describe('workspace cards and new session page', () => {
   it('renders a multi-root workspace as the primary basename plus a +N indicator', () => {
     state.sessions = [
       {
-        id: 'multi', name: 'Multi session', owner: 'admin',
+        id: 'multi', name: 'Multi session', userId: '00000000-0000-0000-0000-000000000003',
         workspaceRoots: 'D:/alpha, D:/beta, D:/gamma', currentWorkspaceRootIndex: 1,
         primaryAgentId: null, toolResultPresentation: 'BASIC', createdAt: 0, lastActiveAt: 1000,
       },
       {
-        id: 'single', name: 'Single session', owner: 'admin',
+        id: 'single', name: 'Single session', userId: '00000000-0000-0000-0000-000000000003',
         workspaceRoots: 'D:/solo', currentWorkspaceRootIndex: 0,
         primaryAgentId: null, toolResultPresentation: 'BASIC', createdAt: 0, lastActiveAt: 500,
       },

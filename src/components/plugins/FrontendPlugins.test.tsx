@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { FrontendPlugins, useFrontendInspectors } from './FrontendPlugins';
 import { frontendModules, loadFrontend, activateFrontend } from '../../plugins/runtime';
 import { listSessionAgents } from '../../api/endpoints';
-import { publishPluginResource } from '../../plugins/events';
+import { publishSessionAction } from '../../state/sessionActions';
 import type { FrontendModule } from '../../plugins/api';
 vi.mock('../../i18n/I18nContext', () => ({ useI18n: () => ({ lang: 'en', t: (key: string) => key }) }));
 vi.mock('../../api/endpoints', () => ({ listSessionAgents: vi.fn() }));
@@ -25,7 +25,7 @@ it('loads zero plugins without feature requests and unloads immediately on catal
   render(<FrontendPlugins session="sample" agent="leader"><View /></FrontendPlugins>);
   await screen.findByText('Plugin tasks');
   vi.mocked(frontendModules).mockResolvedValue([]);
-  act(() => publishPluginResource('sample', 'plugin-frontend'));
+  act(() => publishSessionAction('sample', ['plugin-frontend']));
   expect(screen.queryByText('Plugin tasks')).not.toBeInTheDocument();
   expect(dispose).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(frontendModules).toHaveBeenCalledTimes(2));

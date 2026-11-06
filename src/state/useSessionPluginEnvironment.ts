@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../api/client';
+import { subscribeSessionAction } from './sessionActions';
 
 export interface BoundPluginStatus {
   id: string;
+  name: string;
+  tools: string[];
   version: string;
   revision: string;
   available: boolean;
@@ -10,6 +13,7 @@ export interface BoundPluginStatus {
 }
 
 export interface SessionPluginEnvironment {
+  plugins: BoundPluginStatus[] | null;
   missing: BoundPluginStatus[];
   loading: boolean;
   failed: boolean;
@@ -19,14 +23,14 @@ export interface SessionPluginEnvironment {
 }
 
 export const AVAILABLE_PLUGIN_ENVIRONMENT: SessionPluginEnvironment = {
-  missing: [], loading: false, failed: false, acknowledged: true,
+  plugins: [], missing: [], loading: false, failed: false, acknowledged: true,
   acknowledge: () => undefined,
   retry: () => undefined,
 };
 
 /** Acknowledgement lasts only while this session and exact unavailable package set stay mounted. */
 export function useSessionPluginEnvironment(sessionName: string | null, environmentEpoch?: string): SessionPluginEnvironment {
-  const [plugins, setPlugins] = useState<BoundPluginStatus[]>([]);
+  const [plugins, setPlugins] = useState<BoundPluginStatus[] | null>(null);
   const [loading, setLoading] = useState(sessionName !== null);
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -34,6 +38,7 @@ export function useSessionPluginEnvironment(sessionName: string | null, environm
 
   useEffect(() => {
     setAcknowledgedSnapshot(null);
+    setPlugins(null);
     if (sessionName === null) {
       setPlugins([]);
       setLoading(false);
@@ -49,7 +54,7 @@ export function useSessionPluginEnvironment(sessionName: string | null, environm
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          setPlugins([]);
+          setPlugins(null);
           setFailed(true);
         }
       })
@@ -59,7 +64,14 @@ export function useSessionPluginEnvironment(sessionName: string | null, environm
     return () => controller.abort();
   }, [environmentEpoch, revision, sessionName]);
 
-  const missing = useMemo(() => plugins.filter(plugin => !plugin.available), [plugins]);
+  useEffect(() => {
+    if (sessionName === null) return;
+    const controller = new AbortController();
+    subscribeSessionAction(sessionName, 'plugin-frontend', () => setRevision(value => value + 1), controller.signal);
+    return () => controller.abort();
+  }, [sessionName]);
+
+  const missing = useMemo(() => (plugins ?? []).filter(plugin => !plugin.available), [plugins]);
   const snapshot = useMemo(() => sessionName === null ? null : `${sessionName}:${missing
     .map(plugin => `${plugin.id}@${plugin.version}#${plugin.revision}:${plugin.availability ?? 'UNKNOWN'}`)
     .sort()
@@ -68,6 +80,7 @@ export function useSessionPluginEnvironment(sessionName: string | null, environm
   const retry = useCallback(() => setRevision(value => value + 1), []);
 
   return {
+    plugins,
     missing,
     loading,
     failed,

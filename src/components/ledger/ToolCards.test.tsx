@@ -1,13 +1,55 @@
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BuiltinToolTestScope as I18nProvider } from '../../plugins/BuiltinToolTestScope';
-import { ToolCallCard, ToolResultBody } from './ToolCards';
+import { PlainResultBody, ToolCallCard, ToolResultBody } from './ToolCards';
 import LedgerEntry from './LedgerEntry';
 
 afterEach(cleanup);
 function result(name: string, text: string, success = true) {
   return render(<I18nProvider><ToolResultBody toolName={name} text={text} success={success} /></I18nProvider>);
 }
+
+it('reveals a large original result in bounded blocks without losing text or splitting Unicode', () => {
+  const text = 'x'.repeat(65_535) + '😀 retained tail';
+  for (const body of [
+    <PlainResultBody text={text} />,
+    <ToolResultBody toolName="run_command" text={text} />,
+    <ToolResultBody toolName="run_command" text={`\n[stderr]\n${text}`} />,
+    <ToolResultBody toolName="recall_memory" text={text} />,
+    <ToolResultBody toolName="view_task" text={JSON.stringify({ taskId: 'bg-1', alive: false, exitCode: 0, recentOutput: text })} />,
+    <ToolResultBody toolName="web_fetch" text={text} />,
+    <ToolResultBody toolName="input_task" text={text} />,
+  ]) {
+    const view = render(<I18nProvider>{body}</I18nProvider>);
+    expect(view.container.querySelector('pre')?.textContent).toHaveLength(32_768);
+    expect(screen.getByRole('button', { name: 'Show more (32783 characters remaining)' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Show more/ }));
+    expect(view.container.querySelector('pre')?.textContent).toHaveLength(65_535);
+    fireEvent.click(screen.getByRole('button', { name: /Show more/ }));
+    expect(view.container.querySelector('pre')?.textContent).toBe(text);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    view.unmount();
+  }
+
+  const file = Array.from({ length: 2_000 }, (_, index) => `${index + 1}: ${'x'.repeat(1_024)}`).join('\n') + ' file tail';
+  const lines = result('view_file', file);
+  const code = lines.container.querySelector('.code-surface')!;
+  expect(code.textContent!.length).toBeLessThanOrEqual(32_768);
+  expect(code.children.length).toBeLessThan(40);
+  expect(screen.queryByText(/file tail/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Show more/ }));
+  expect(code.textContent!.length).toBeGreaterThan(32_768);
+  expect(code.textContent!.length).toBeLessThanOrEqual(65_536);
+  lines.unmount();
+
+  const highlighted = render(<I18nProvider><ToolCallCard toolName="write_to_file" args={{ absolutePath: '/tmp/large.txt', codeContent: text }} /></I18nProvider>);
+  expect(highlighted.container.querySelector('pre')?.textContent).toHaveLength(32_768);
+  expect(screen.queryByText(/retained tail/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Show more/ }));
+  expect(highlighted.container.querySelector('pre')?.textContent).toHaveLength(65_535);
+  fireEvent.click(screen.getByRole('button', { name: /Show more/ }));
+  expect(highlighted.container.querySelector('pre')?.textContent).toBe(text);
+});
 
 describe('backend tool result contracts', () => {
   it.each([

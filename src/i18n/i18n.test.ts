@@ -43,7 +43,7 @@ describe('HTTP error localizer registration', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    const failure = await apiRequest('/api/tasks').catch((error: unknown) => error);
+    const failure = await apiRequest('/api/sessions').catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ApiError);
     expect((failure as InstanceType<typeof ApiError>).message).toBe('请求失败（HTTP 500）');
 

@@ -46,7 +46,7 @@ it('queues one follow-up for a change during a fetch and accepts metadata-only c
   expect(fetch).toHaveBeenCalledTimes(1);
   resolve([{ text: 'before' }]);
   await vi.advanceTimersByTimeAsync(0);
-  expect(resource.getSnapshot().stale).toBe(true);
+  expect(resource.getSnapshot().stale).toBe(false);
   await vi.advanceTimersByTimeAsync(250);
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(resource.getSnapshot().data).toEqual([{ text: 'updated metadata' }]);
@@ -95,4 +95,22 @@ it('aborts disposed scopes and ignores even an abort-insensitive response', asyn
   await vi.advanceTimersByTimeAsync(0);
   expect(resource.getSnapshot().data).toBeNull();
   expect(listener).not.toHaveBeenCalled();
+});
+
+
+it('keeps the confirmed snapshot visible while an Action refresh is pending', async () => {
+  let finish!: (value: string) => void;
+  const fetch = vi.fn().mockResolvedValueOnce('IDLE')
+    .mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+  const resource = new SessionResource(fetch);
+  resource.subscribe(() => {});
+  await vi.advanceTimersByTimeAsync(0);
+  resource.invalidate();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(resource.getSnapshot()).toMatchObject({ data: 'IDLE', loading: false, stale: false });
+  finish('RUNNING');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resource.getSnapshot()).toMatchObject({ data: 'RUNNING', stale: false });
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(fetch).toHaveBeenCalledTimes(2);
 });

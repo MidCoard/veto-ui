@@ -54,3 +54,11 @@ it('does not infer a rewind from group tool names or superseded records', () => 
   expect(screen.getByText('Build feature')).toBeInTheDocument();
   expect(screen.queryByText('Superseded')).not.toBeInTheDocument();
 });
+
+it('keeps a successful standalone tool result readable without inventing a matching call', () => {
+  const records: SessionRecord[] = [{ ...record(316, ''), type: 'TOOL_RESPONSE', payload: { content: 'Retained standalone observation', success: true } }];
+  render(<I18nProvider><ConversationTimeline records={records} entries={entriesFromHistory(records)} /></I18nProvider>);
+  expect(screen.getByText('Retained standalone observation')).toBeInTheDocument();
+  const raw = screen.getByText('Original result').closest('details');
+  expect(raw).not.toBeNull();
+});

@@ -5,7 +5,7 @@ import type { SessionPluginEnvironment } from '../state/useSessionPluginEnvironm
 import PluginEnvironmentGate from './PluginEnvironmentGate';
 
 const missing = [{
-  id: 'calendar', version: '1.0.0', revision: 'old', available: false,
+  id: 'calendar', name: 'calendar', tools: [], version: '1.0.0', revision: 'old', available: false,
   availability: 'REVISION_MISMATCH' as const,
 }];
 
@@ -14,6 +14,7 @@ function environment(overrides: Partial<SessionPluginEnvironment> = {}): Session
     missing,
     loading: false,
     failed: false,
+    plugins: [],
     acknowledged: false,
     acknowledge: vi.fn(),
     retry: vi.fn(),

@@ -23,7 +23,7 @@ import { useSessions } from '../../state/SessionContext';
 import StreamingMarkdown from '../StreamingMarkdown';
 import type { ToolIdentity } from '../../plugins/api';
 import { FrontendTool } from '../plugins/FrontendPlugins';
-import { ToolCallCard } from '../ledger/ToolCards';
+import { PlainResultBody, ToolCallCard } from '../ledger/ToolCards';
 
 function stringValue(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -97,9 +97,7 @@ const ExactPayload: React.FC<{ label: string; value: string; open?: boolean }> =
     <summary className="cursor-pointer select-none font-mono text-[11px] uppercase tracking-[0.12em] text-dim hover:text-paper">
       {label}
     </summary>
-    <pre className="mt-2 max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-md border border-rule code-surface bg-codebg p-4 font-mono text-xs leading-5 text-[#DDE3EA]">
-      {value}
-    </pre>
+    <div className="mt-2"><PlainResultBody text={value} /></div>
   </details>
 );
 
@@ -141,9 +139,7 @@ const SystemPromptPayload: React.FC<{ label: string; value: string }> = ({ label
             <StreamingMarkdown content={value} />
           </div>
         ) : (
-          <pre className="max-h-[40rem] overflow-auto whitespace-pre-wrap break-words px-5 py-4 font-mono text-xs leading-5 text-[#DDE3EA]">
-            {value}
-          </pre>
+          <PlainResultBody text={value} />
         )}
       </div>}
     </details>
@@ -267,7 +263,7 @@ const RecordBody: React.FC<{ record: SessionRecord; toolResultPresentation: Tool
                 {t('records.content')}
               </div>
             )}
-            <FrontendTool {...identity} kind="result" text={stringValue(payload.content)} success={typeof payload.success === "boolean" ? payload.success : undefined} fallback={<pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-5 text-paper/90">{detailedMode ? result.content : stringValue(payload.content)}</pre>} />
+            <FrontendTool {...identity} kind="result" text={stringValue(payload.content)} success={typeof payload.success === "boolean" ? payload.success : undefined} fallback={<PlainResultBody text={detailedMode ? result.content : stringValue(payload.content)} />} />
           </div>
           {payload.approval != null && <ExactPayload label={t('records.approvalReceipt')} value={JSON.stringify(payload.approval, null, 2)} />}
           {detailedMode && result.exactModelContent !== null && (
@@ -350,7 +346,7 @@ const RecordCard = React.memo(({
             <button type="button" aria-pressed={raw} aria-label={`${t('records.rawView')} ${record.type}`} onClick={() => setRaw(true)} className="ui-button rounded border border-rule px-2 py-1 text-xs text-dim aria-pressed:bg-raised aria-pressed:text-paper">{t('records.rawView')}</button>
           </div>}
           {location && <QuotationSource record={record} location={location} />}
-          {isTool && raw ? <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-rule code-surface bg-codebg p-4 font-mono text-xs text-paper">{json(record.payload)}</pre> : <RecordBody record={record} toolResultPresentation={toolResultPresentation} identity={identity} />}
+          {isTool && raw ? <PlainResultBody text={json(record.payload)} /> : <RecordBody record={record} toolResultPresentation={toolResultPresentation} identity={identity} />}
         </div>
       </article>
     </li>

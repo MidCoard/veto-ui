@@ -4,6 +4,7 @@
  * Placeholders use {name} syntax, interpolated by t().
  */
 export const en = {
+  "notice.dismiss": "Dismiss notice",
   "pluginFrontend.failed": "Could not load plugin UI.",
   "pluginFrontend.retry": "Retry",
   "pluginReference.unavailable": "Expired or unavailable",
@@ -51,7 +52,7 @@ export const en = {
   "plugins.environmentWarning": "Continuing may cause tool calls, providers, and plugin features to fail. Missing capabilities remain unavailable even if you continue.",
   "plugins.environmentHistory": "You can inspect the complete session history without continuing.",
   "plugins.environmentContinue": "Continue with missing plugins",
-  "plugins.environmentReason.AVAILABLE": "Available",
+  "plugins.environmentReason.AVAILABLE": "Loaded",
   "plugins.environmentReason.ABSENT": "Package is not installed",
   "plugins.environmentReason.DISABLED": "Plugin was disabled at backend startup",
   "plugins.environmentReason.DECLINED": "Plugin did not start",
@@ -60,16 +61,14 @@ export const en = {
   "pluginManagement.state": "Lifecycle",
   "pluginManagement.digest": "Package SHA-256",
   "plugins.manage": "Plugins",
-  "plugins.label": "Plugin context",
-  "plugins.loading": "Loading plugin context…",
-  "plugins.failed": "Plugin context could not be loaded",
-  "plugins.unavailable": "Plugin context unavailable",
-  "plugins.count": "Plugins {count}",
+  "plugins.noTools": "No tools provided",
   "plugins.tools": "Tools {count}",
-  "plugins.lastRequest": "Latest model request",
-  "plugins.available": "Available to this agent",
+  "plugins.label": "Session plugins",
+  "plugins.loading": "Loading session plugins…",
+  "plugins.failed": "Session plugins could not be loaded",
+  "plugins.count": "Plugins {count}",
   "plugins.stale": "Awaiting update",
-  "plugins.empty": "No plugin tools in this context.",
+  "plugins.empty": "No plugins are bound to this session.",
 
   'conversation.responseRetries': 'Response retries: {count}',
   'usage.totalShort': 'Tokens',
@@ -141,7 +140,7 @@ export const en = {
   'conversation.agentReadOnly': 'This agent is read-only. Direct user interaction is unavailable.',
   'conversation.messageAgent': 'Message this agent',
   'conversation.agentQueueNote': 'Messages run after this agent’s current work.',
-  'conversation.agentQueued': 'Message queued for this agent.',
+  'conversation.agentQueued': 'Submitted.',
   'conversation.agentSendFailed': 'Could not send the message. Please try again.',
   'conversation.viewAgent': 'View conversation',
   'agents.details': 'Lifecycle records',
@@ -186,6 +185,7 @@ export const en = {
   'agents.role.LEADER': 'Leader',
   'agents.role.MATE': 'Mate',
   'tool.rawResult': 'Original result',
+  'tool.showMoreResult': 'Show more ({count} characters remaining)',
   'tool.rawArguments': 'All arguments',
   // ---- App shell ----
   'app.loading': 'Opening the ledger…',
@@ -206,15 +206,16 @@ export const en = {
 
   // ---- Backend connection ----
   'backend.connection': 'Backend connection',
-  'backend.port': 'Backend port',
-  'login.waitingHint': 'Start the backend or enter its port above. We will reconnect automatically.',
+  'backend.connect': 'Connect',
+  'backend.address': 'Backend address',
+  'login.waitingHint': 'Start the backend or check its address above. The sign-in form will appear when connected.',
   'login.waitingTitle': 'Connect before signing in',
   'login.entranceHint': 'Connect to your Veto backend to enter your workspace.',
-  'backend.invalid': 'Invalid port',
+  'backend.invalid': 'Invalid address',
   'backend.offline': 'Backend connection unavailable',
   'backend.online': 'Connected',
   'backend.checking': 'Checking',
-  'backend.invalidPort': 'Enter a port from 1 to 65535.',
+  'backend.invalidAddress': 'Enter an HTTPS server URL, or HTTP for localhost.',
 
   // ---- StatusBar ----
   'status.toggleRail': 'Toggle session list',
@@ -224,9 +225,8 @@ export const en = {
   "status.busConnecting": "Connecting",
   "status.busReconnecting": "Reconnecting",
   "status.busDisconnected": "Disconnected",
-  'status.busActivityAria': '{status} — recent bus activity',
-  'status.busActivity': 'Bus activity',
-  'status.busEmpty': 'No unmatched frames. Everything on the bus has a home.',
+  'status.busActivityAria': '{status} — notifications',
+  'status.busActivity': 'Notifications',
   'status.signOut': 'Sign out',
 
   // ---- SessionRail ----
@@ -385,7 +385,7 @@ export const en = {
   // ---- Composer ----
   'composer.placeholderDisabled': 'Select a session to start.',
   'composer.placeholder': 'Write a message… (Enter to send, Shift+Enter for a new line)',
-  'composer.cancel': 'Cancel',
+  'composer.declineApprovals': 'Decline approvals',
   'composer.status.noSession': 'No session selected',
   'composer.status.offline': 'Connection unavailable',
   'composer.status.waiting': 'Waiting for your response',
@@ -396,8 +396,6 @@ export const en = {
   'error.promptUnconfirmed': 'Submission could not be confirmed. Your draft is retained; check the conversation before sending again.',
   'composer.status.sending': 'Sending',
   'composer.send': 'Send',
-  'composer.cancelNote':
-    'Cancel declines any pending approval (fail-safe) and stops waiting here — a running episode may still wind down on the backend.',
 
   // ---- InspectorPanel ----
   'inspector.patterns': 'Patterns',
@@ -478,25 +476,6 @@ export const en = {
   'patterns.delete': 'Delete',
   'patterns.keep': 'Keep',
 
-  // ---- TasksTab ----
-  'tasks.back': '← Back to tasks',
-  'tasks.source': 'Source',
-  'tasks.target': 'Target',
-  'tasks.created': 'Created',
-  'tasks.updated': 'Updated',
-  'tasks.parameters': 'Parameters',
-  'tasks.dependencies': 'Dependencies',
-  'tasks.cancelConfirm': 'Cancel this task?',
-  'tasks.cancelling': 'Cancelling…',
-  'tasks.cancelTask': 'Cancel task',
-  'tasks.keep': 'Keep',
-  'tasks.refresh': 'Refresh',
-  'tasks.loading': 'Loading tasks…',
-  'tasks.empty': 'No tasks. The backend creates them as the agent works.',
-  'tasks.colId': 'ID',
-  'tasks.colType': 'Type',
-  'tasks.colStatus': 'Status',
-  'tasks.colCreated': 'Created',
 
   // ---- CodeHighlight ----
   'code.copy': 'Copy',
@@ -521,10 +500,10 @@ export const en = {
   'code.copied': 'Copied',
 
   // ---- Client-generated errors ----
-  'error.backendUnreachable': "Can't reach the backend on port {port}. Check the port and start veto-core, then try again.",
+  'error.backendUnreachable': "Can't reach the backend at {address}. Check the address and start veto-core, then try again.",
   'error.requestFailed': 'Request failed (HTTP {status})',
-  'error.promptCancelled': 'The request to cancel waiting was processed. Running tasks may continue.',
-  'error.cancelUnconfirmed': 'Cancellation could not be confirmed. Check the current state before retrying.',
+  'approval.declineConfirmed': 'Pending approvals were declined. This does not stop the agent’s task.',
+  'approval.declineUnconfirmed': 'Approval refusal could not be confirmed. Check pending approvals before retrying.',
   'error.backendRestarted': 'Backend restarted — sign in again.',
   'error.passwordTooShort': 'Password needs at least {min} characters.',
 } as const;

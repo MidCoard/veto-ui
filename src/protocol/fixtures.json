@@ -1,0 +1,133 @@
+[
+  {
+    "type": "welcome",
+    "version": 5,
+    "seq": 1,
+    "productVersion": "1.0.100"
+  },
+  {
+    "type": "heartbeat_ack",
+    "timestamp": "2026-10-10T00:00:00Z"
+  },
+  {
+    "type": "error",
+    "content": "Invalid client frame",
+    "seq": 8,
+    "requestId": null,
+    "turnNumber": -1,
+    "scope": {
+      "type": "global",
+      "userId": null,
+      "session": null,
+      "agent": null
+    },
+    "username": null,
+    "code": null
+  },
+  {
+    "type": "delta",
+    "sequence": 1,
+    "emittedAt": "2026-10-10T00:00:00Z",
+    "data": {
+      "type": "notice",
+      "text": "Server guidance",
+      "level": "INFO"
+    },
+    "scope": {
+      "type": "agent",
+      "userId": "00000000-0000-0000-0000-000000000010",
+      "session": "00000000-0000-0000-0000-000000000001",
+      "agent": "agent"
+    }
+  },
+  {
+    "type": "delta",
+    "sequence": 2,
+    "emittedAt": "2026-10-10T00:00:00Z",
+    "data": {
+      "type": "message",
+      "text": "Hello",
+      "turnNumber": 1
+    },
+    "scope": {
+      "type": "session",
+      "userId": "00000000-0000-0000-0000-000000000010",
+      "session": "00000000-0000-0000-0000-000000000001",
+      "agent": null
+    }
+  },
+  {
+    "type": "done",
+    "content": null,
+    "requestId": null,
+    "scope": {
+      "type": "global",
+      "userId": null,
+      "session": null,
+      "agent": null
+    },
+    "turnNumber": -1,
+    "username": null,
+    "seq": 0
+  },
+  {
+    "type": "delta",
+    "scope": {
+      "type": "agent",
+      "userId": "00000000-0000-0000-0000-000000000010",
+      "session": "00000000-0000-0000-0000-000000000001",
+      "agent": "agent"
+    },
+    "sequence": 3,
+    "emittedAt": "2026-10-12T00:00:00Z",
+    "data": {
+      "type": "token_usage",
+      "modelCallId": "usage-call",
+      "inputTokens": 100,
+      "outputTokens": 20,
+      "cacheReadInputTokens": null,
+      "cacheCreationInputTokens": null,
+      "contextMaxTokens": 8192,
+      "model": "model",
+      "provider": "provider",
+      "purpose": null,
+      "turnNumber": 1
+    }
+  },
+  {
+    "type": "cancel",
+    "seq": 8,
+    "targetSeq": 2
+  },
+  {
+    "type": "cancel_result",
+    "status": "CANCELLED",
+    "seq": 8
+  },
+  {
+    "type": "cancel_result",
+    "status": "REJECTED",
+    "seq": 9
+  },
+  {
+    "type": "cancel_result",
+    "status": "NO_ACTIVE_REQUEST",
+    "seq": 10
+  },
+  {
+    "type": "request_accepted",
+    "seq": 2,
+    "scope": {
+      "type": "agent",
+      "userId": "00000000-0000-0000-0000-000000000010",
+      "session": "00000000-0000-0000-0000-000000000001",
+      "agent": "agent"
+    },
+    "requestId": null
+  },
+  {
+    "type": "decline_vetoes",
+    "seq": 3,
+    "sessionId": "00000000-0000-0000-0000-000000000001"
+  }
+]

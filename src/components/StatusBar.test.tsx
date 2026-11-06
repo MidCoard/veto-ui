@@ -20,3 +20,10 @@ describe('token status', () => {
     expect(screen.getByLabelText('Token usage')).toHaveTextContent('— / 128,000');
   });
 });
+
+it('shows connection status without an empty diagnostics control', () => {
+  render(<I18nProvider><StatusBar /></I18nProvider>);
+  expect(screen.getByLabelText('Connected')).toHaveTextContent('Connected');
+  expect(screen.queryByRole('button', {name:'Connected'})).not.toBeInTheDocument();
+  expect(screen.queryByText('Bus activity')).not.toBeInTheDocument();
+});

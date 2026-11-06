@@ -9,7 +9,7 @@ function session(
 ): SessionEntity {
   return {
     id,
-    owner: 'admin',
+    userId: '00000000-0000-0000-0000-000000000003',
     name: id,
     workspaceRoots,
     currentWorkspaceRootIndex: 0,

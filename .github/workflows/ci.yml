@@ -41,6 +41,20 @@ jobs:
     - name: Run tests
       run: npm test
 
+    - name: Set up Bun for the terminal
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: 1.4.4
+
+    - name: Verify terminal
+      working-directory: WebstormProjects/veto-ui/terminal
+      run: |
+        bun install --frozen-lockfile
+        bun run format:check
+        bun run typecheck
+        bun test
+        bun run build
+
     - name: Upload Build Artifact
       uses: actions/upload-artifact@v4
       with:

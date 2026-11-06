@@ -1,3 +1,4 @@
+import type { LiveTokenUsage } from '../lib/tokenUsage';
 import type { HistoryTurn, PendingVeto } from '../api/types';
 import { assistantContent } from '../lib/assistantContent';
 import { modelCallUsageAnchors, type ModelCallUsage } from '../lib/modelCallUsage';
@@ -8,8 +9,8 @@ import { modelCallUsageAnchors, type ModelCallUsage } from '../lib/modelCallUsag
  * - `seq` is the turn label (rendered T-01, T-02…). It continues across the
  *   exchanges of a session - the label matches the absolute position in the
  *   conversation, not the position within one prompt. User prompt entries
- *   carry seq 0 and render as "YOU" instead; live entries carry seq -1 (no
- *   persisted turn yet) and render as "…".
+ *   carry seq 0 and render as "YOU" instead. Live assistant entries carry the
+ *   same turn number and entry ID as their persisted counterpart.
  * - `live` marks entries streamed from the WS bus while a prompt is in flight;
  *   they are dropped when the authoritative REST response arrives.
  * - Thoughts and tool results render collapsed by default (see LedgerEntryView).
@@ -61,13 +62,12 @@ export function userEntry(text: string): LedgerEntry {
 }
 
 /**
- * A live entry streamed from the bus while the prompt is in flight. The bus
- * frame's `sequence` is a broker-local counter, NOT the backend turnNumber, so
- * live entries carry seq -1 and render a "…" turn tag until the persisted turn
- * lands in history and replaces them (see reconcileLocal).
+ * Assistant output for one persisted agent turn, received before its REST
+ * snapshot. `turnNumber` comes from the delta payload, not the bus sequence.
+ * The stable ID lets history replace this entry without remounting its view.
  */
-export function liveEntry(kind: 'thought' | 'message', text: string, timestamp = new Date().toISOString()): LedgerEntry {
-  return { id: nextEntryId('live'), seq: -1, kind, text, live: true, timestamp, ...(kind === 'thought' ? { plainThought: true } : {}) };
+export function liveEntry(kind: 'thought' | 'message', text: string, turnNumber: number, timestamp = new Date().toISOString()): LedgerEntry {
+  return { id: `h-${turnNumber}`, seq: turnNumber, kind, text, live: true, timestamp, ...(kind === 'thought' ? { plainThought: true } : {}) };
 }
 
 export function errorEntry(text: string, afterTurn?: number): LedgerEntry {
@@ -209,6 +209,7 @@ export function entriesFromHistory(turns: HistoryTurn[]): LedgerEntry[] {
  * entries. Runtime errors retain their position relative to persisted turns.
  */
 export interface SessionLedger {
+  liveUsage?: LiveTokenUsage[];
   /** Undefined until the first successful history fetch. */
   turns: HistoryTurn[] | undefined;
   local: LedgerEntry[];
@@ -230,8 +231,7 @@ export function acceptsHistoryUpdate(previous: HistoryTurn[] | undefined, incomi
 export function deriveEntries(ledger: SessionLedger): LedgerEntry[] {
   const persisted = ledger.turns !== undefined ? entriesFromHistory(ledger.turns) : [];
   const result = [...persisted];
-  for (const entry of ledger.local) {
-    if (entry.kind === 'error' && persisted.some(item => item.kind === 'error' && item.id === `h-${entry.afterTurn}` && item.text === entry.text)) continue;
+  for (const entry of reconcileLocal(ledger.turns ?? [], ledger.local)) {
     const anchor = entry.afterTurn;
     const index = anchor === undefined ? -1 : result.findIndex(item => /^h-\d+$/.test(item.id) && Number(item.id.slice(2)) > anchor);
     if (index === -1) result.push(entry);
@@ -247,11 +247,11 @@ function removeFirst(entries: LedgerEntry[], match: (entry: LedgerEntry) => bool
 
 /**
  * Drop local entries now represented in the persisted turns, so nothing
- * renders twice. Matching is FIFO by text (live frames carry no turnNumber,
- * so text is the only reliable key):
+ * renders twice. Assistant output matches its agent turn, so repeated text in
+ * different turns remains distinct and either REST/delta arrival order works:
  * - USER_PROMPT turns consume local user entries.
  * - ASSISTANT_THOUGHT / ASSISTANT_RESPONSE turns consume local live
- *   thought/message entries.
+ *   thought/message entries with the same turn number.
  * Error entries and unmatched locals survive.
  */
 export function reconcileLocal(turns: HistoryTurn[], local: LedgerEntry[]): LedgerEntry[] {
@@ -270,23 +270,16 @@ export function reconcileLocal(turns: HistoryTurn[], local: LedgerEntry[]): Ledg
         break;
       }
       case 'ASSISTANT_THOUGHT': {
-        const raw = asString(turn.payload.response);
-        let text = raw;
-        try {
-          const envelope: unknown = turn.payload.response_format === 'text' ? { thought: raw } : JSON.parse(raw);
-          text = envelope !== null && typeof envelope === 'object' && 'thought' in envelope && typeof envelope.thought === 'string' ? envelope.thought : '';
-        } catch { /* Plain stream text remains the matching identity, even when rendered as diagnostics. */ }
         removeFirst(
           remaining,
-          (entry) => entry.kind === 'thought' && entry.live === true && entry.text === text,
+          (entry) => entry.kind === 'thought' && entry.live === true && entry.seq === turn.turnNumber,
         );
         break;
       }
       case 'ASSISTANT_RESPONSE': {
-        const text = asString(turn.payload.content);
         removeFirst(
           remaining,
-          (entry) => entry.kind === 'message' && entry.live === true && entry.text === text,
+          (entry) => entry.kind === 'message' && entry.live === true && entry.seq === turn.turnNumber,
         );
         break;
       }

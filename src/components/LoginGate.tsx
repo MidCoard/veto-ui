@@ -2,7 +2,7 @@ import BusyIndicator from './BusyIndicator';
 import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../state/AuthContext';
 import { useI18n } from '../i18n/I18nContext';
-import BackendPortControl from './BackendPortControl';
+import BackendAddressControl from './BackendAddressControl';
 
 /**
  * LoginGate — full-screen gate for the 'setup' and 'signedOut' states.
@@ -10,7 +10,7 @@ import BackendPortControl from './BackendPortControl';
  * IBM Plex Sans form. Errors render inline and say what to do.
  */
 const LoginGate: React.FC = () => {
-  const { status, connection, portInput, authError, signIn, firstRunSetup } = useAuth();
+  const { status, connection, addressInput, authError, signIn, firstRunSetup } = useAuth();
   const { t } = useI18n();
   const isSetup = status === 'setup';
 
@@ -28,7 +28,7 @@ const LoginGate: React.FC = () => {
     setSubmitting(false);
     setInvalidUsername(false);
     setPasswordError(null);
-  }, [portInput]);
+  }, [addressInput]);
 
   const handleSubmit = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
@@ -66,7 +66,7 @@ const LoginGate: React.FC = () => {
         </div>
 
         <div className="mb-6 border-b border-rule pb-5">
-          <BackendPortControl />
+          <BackendAddressControl />
         </div>
 
         {connection === 'online' ? <form noValidate

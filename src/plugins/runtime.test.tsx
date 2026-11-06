@@ -1,3 +1,4 @@
+import { publishPluginAction, recoverPluginFrontends } from './events';
 import { fireEvent, render, screen, cleanup } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { activateFrontend } from './runtime';
@@ -19,7 +20,7 @@ it('runs plugin React hooks and registers arbitrary reference components and pan
   } }, module, 'session', 'agent', abort.signal);
   const Component = registration.references.get('JOB')!;
   const Panel = registration.panels.get('jobs')!;
-  const context = { session: 'session', agent: 'agent', locale: 'en', connected: true, subscribe: registration.subscribe, invoke: registration.invoke };
+  const context = { session: 'session', agent: 'agent', locale: 'en', connected: true, subscribeAction: registration.subscribeAction, subscribeRecovery: registration.subscribeRecovery, invoke: registration.invoke };
   render(<><Component reference="42" context={context} /><Panel context={context} /></>);
   fireEvent.click(screen.getByRole('button')); expect(screen.getByText('Count 1')).toBeVisible();
   expect(screen.getByText('Jobs')).toBeVisible();
@@ -55,4 +56,25 @@ it('admits only owned tool IDs, rejects duplicate registration and clears on unl
  expect(()=>activateFrontend({activate(host){host.registerToolRenderer('read',{call:()=>null});host.registerToolRenderer('read',{result:()=>null});}},metadata,'s','a',new AbortController().signal)).toThrow();
  const registration=activateFrontend({activate(host){host.registerToolRenderer('read',{call:()=>null});}},metadata,'s','a',new AbortController().signal);
  expect([...registration.tools.keys()]).toEqual(['read']);registration.dispose();expect(registration.tools.size).toBe(0);
+});
+
+it('matches backend publication namespaces and removes listeners when the plugin unloads', () => {
+  const registration = activateFrontend({ activate() {} }, module, 'session', 'agent', new AbortController().signal);
+  const listener = vi.fn();
+  const recovery = vi.fn();
+  registration.subscribeAction('updated', listener);
+  registration.subscribeRecovery(recovery);
+  publishPluginAction('session', 'other:updated', {});
+  publishPluginAction('other-session', 'example:updated', {});
+  expect(listener).not.toHaveBeenCalled();
+  publishPluginAction('session', 'example:updated', { value: 1 });
+  expect(listener).toHaveBeenCalledExactlyOnceWith({ value: 1 });
+  expect(recovery).not.toHaveBeenCalled();
+  recoverPluginFrontends();
+  expect(recovery).toHaveBeenCalledTimes(1);
+  registration.dispose();
+  publishPluginAction('session', 'example:updated', { value: 2 });
+  recoverPluginFrontends();
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(recovery).toHaveBeenCalledTimes(1);
 });

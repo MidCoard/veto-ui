@@ -1,7 +1,7 @@
 import BusyIndicator from './BusyIndicator';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../api/client';
-import { getBackendPort } from '../config/backend';
+import { getBackendAddress } from '../config/backend';
 import { listPatterns } from '../api/endpoints';
 import type { AgentPatternEntity, SystemInfo } from '../api/types';
 import { useI18n, type Translate } from '../i18n/I18nContext';
@@ -12,7 +12,7 @@ import { listPlugins, type InstalledPlugin } from '../api/plugins';
 import WorkspacePicker from './WorkspacePicker';
 
 function errorText(error: unknown, t: Translate): string {
-  return error instanceof ApiError ? error.message : t('error.backendUnreachable', { port: getBackendPort() });
+  return error instanceof ApiError ? error.message : t('error.backendUnreachable', { address: getBackendAddress() });
 }
 
 export default function NewSessionPage({ onCreated, onCancel }: {

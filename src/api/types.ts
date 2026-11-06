@@ -1,3 +1,4 @@
+import type { Danger, Relevance } from '../protocol';
 /**
  * DTOs mirroring the veto-core REST API exactly as serialized by Jackson
  * (camelCase, no naming strategy). Source: veto-core controllers + entities.
@@ -13,6 +14,7 @@ export interface LoginRequest {
 /** POST /api/auth/login and /api/auth/setup success body. */
 export interface LoginResponse {
   status: 'ok';
+  userId: string;
   token: string;
   username: string;
   role: 'ADMIN' | 'USER';
@@ -25,10 +27,11 @@ export interface AuthStatus {
   setupNeeded: boolean;
   vaultLocked: boolean;
   activeSessions: number;
-  currentUser: string | null;
+  userId: string | null;
   timestamp: string;
   authenticated: boolean;
-  username?: string;
+  role?: string;
+  username: string | null;
 }
 
 // ---- Sessions (/api/sessions) ----
@@ -43,7 +46,7 @@ export type WireTimestamp = number | string;
 /** SessionEntity — bean getter naming. */
 export interface SessionEntity {
   id: string;
-  owner: string;
+  userId: string;
   name: string;
   /** CSV of workspace paths (logical mount paths for TENANT), or null. */
   workspaceRoots: string | null;
@@ -89,15 +92,18 @@ export interface FsBrowseResponse {
 
 /** A parked tool call awaiting a human decision. Option names are backend enums. */
 export interface PendingVeto {
+  seq: number;
+  agentId: string;
   callId: string;
   toolName: string;
   args: Record<string, unknown>;
   options: string[];
   /** Screening danger level (backend Danger enum name); undefined when not screened. */
-  danger?: string;
+  danger?: Danger;
+  relevance?: Relevance;
 }
 
-// ---- Prompt (/api/sessions/{name}/prompt) ----
+// ---- Conversation history ----
 
 /** agent/TurnType.java enum names. */
 export type TurnType =
@@ -201,16 +207,6 @@ export interface ToolUsage {
   failuresByCode: Record<string, number>;
 }
 
-/**
- * POST /api/sessions/{name}/prompt 202 ack. The episode starts and returns immediately;
- * progress and the outcome arrive as WS DeltaFrames (EPISODE_DONE ends the run), and
- * GET /api/sessions/{name}/history is the authoritative ledger.
- */
-export interface PromptAck {
-  status: string;
-  sessionId: string;
-}
-
 // ---- System (/api/system) ----
 
 /** GET /api/system/info — server OS info (no auth required). */
@@ -272,7 +268,7 @@ export interface AgentPatternEntity {
   id: string;
   name: string;
   tier: ModelTier;
-  owner: string;
+  userId: string;
   createdAt: WireTimestamp;
   provider: string;
   model: string;
@@ -280,44 +276,7 @@ export interface AgentPatternEntity {
   credentialKey: string;
 }
 
-// ---- Tasks (/api/tasks) — legacy DAG tasks ----
-
-export interface TaskSummary {
-  id: string;
-  taskType: string;
-  /** DAGPayloadStatus enum name. */
-  status: string;
-  createdAt: WireTimestamp;
-}
-
-export interface TaskListResponse {
-  status: 'ok';
-  total: number;
-  tasks: TaskSummary[];
-  busConnected: boolean;
-  timestamp: string;
-}
-
-export interface TaskDetail {
-  status: string;
-  id: string;
-  taskType: string;
-  dagStatus: string;
-  parameters: Record<string, unknown>;
-  dependencies: unknown[];
-  sourceComponent: string | null;
-  targetComponent: string | null;
-  createdAt: WireTimestamp;
-  updatedAt: WireTimestamp;
-  timestamp: string;
-}
-export interface PluginContextSnapshot {
-  lastRequest: boolean;
-  plugins: { id: string; version: string; tools: string[] }[];
-}
-
 export interface SessionAgent {
-  pluginContext?: PluginContextSnapshot | null;
   executionWait?: string | null;
   userInteractionEnabled?: boolean;
   responsibility?: string | null;

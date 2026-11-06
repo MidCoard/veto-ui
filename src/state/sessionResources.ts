@@ -1,7 +1,7 @@
 import { apiRequest, getToken } from '../api/client';
 import { getSessionHistory, getSessionRecords, listSessionAgents, listVetoes } from '../api/endpoints';
 import type { HistoryTurn, SessionAgent, SessionRecordsView, PendingVeto } from '../api/types';
-import { backendApiUrl } from '../config/backend';
+import { getBackendAddress } from '../config/backend';
 import { SessionResource } from './SessionResource';
 
 export interface SessionResources {
@@ -23,7 +23,7 @@ export function resetSessionResources(): void {
 }
 
 export function sessionResources(name: string, id = name): SessionResources {
-  const identity = JSON.stringify([backendApiUrl(''), getToken()]);
+  const identity = JSON.stringify([getBackendAddress(), getToken()]);
   if (scope !== identity) { resetSessionResources(); scope = identity; }
   const key = JSON.stringify([id, name]);
   const existing = sessions.get(key);

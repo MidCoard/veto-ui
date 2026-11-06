@@ -32,3 +32,14 @@ describe('measured token usage', () => {
     expect(tokenUsageFromHistory([usage,turn(2,'AGENT_INIT',{contextMaxTokens:64000}),turn(3,'TOKEN_USAGE',{inputTokens:10,outputTokens:2,contextMaxTokens:64000})])).toEqual({total:132,context:10,max:64000, cache: unknownCache(2)});
   });
 });
+
+it('merges live per-call measurements without recounting REST snapshots or changing context after rewind', () => {
+  const live = { type: 'token_usage' as const, modelCallId: 'call', inputTokens: 100, outputTokens: 20,
+    cacheReadInputTokens: null, cacheCreationInputTokens: null, contextMaxTokens: 8192,
+    model: 'model', provider: 'provider', purpose: null, turnNumber: 1 };
+  expect(tokenUsageFromHistory([], [live, live]).total).toBe(120);
+  expect(tokenUsageFromHistory([], [live]).context).toBe(100);
+  expect(tokenUsageFromHistory([turn(1, 'USER_PROMPT', { llmUsage: [{ ...live, purpose: undefined }] })], [live]).total).toBe(120);
+  expect(tokenUsageFromHistory([turn(2, 'REWIND', {})], [live]).context).toBeNull();
+  expect(tokenUsageFromHistory([], [{ ...live, purpose: 'compaction' }]).context).toBeNull();
+});

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ApiError } from '../api/client';
-import { getBackendPort } from '../config/backend';
+import { getBackendAddress } from '../config/backend';
 import { useI18n } from '../i18n/I18nContext';
 import type { Translate } from '../i18n/I18nContext';
 import { formatTimestamp, toDate } from '../lib/time';
@@ -24,7 +24,7 @@ const ledLabelKeys = {
 
 function errorText(error: unknown, t: Translate): string {
   if (error instanceof ApiError) return error.message;
-  return t('error.backendUnreachable', { port: getBackendPort() });
+  return t('error.backendUnreachable', { address: getBackendAddress() });
 }
 
 const SessionRail: React.FC<{ onNewSession: () => void; onSelectSession?: () => void; creating?: boolean }> = ({ onNewSession, onSelectSession, creating = false }) => {
@@ -50,10 +50,10 @@ const SessionRail: React.FC<{ onNewSession: () => void; onSelectSession?: () => 
   const workspaceGroups = useMemo(() => groupSessionsByWorkspace(sessions), [sessions]);
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Set<string>>(new Set());
 
-  const handleDelete = async (sessionName: string): Promise<void> => {
+  const handleDelete = async (sessionId: string): Promise<void> => {
     setDeleteError(null);
     try {
-      await remove(sessionName);
+      await remove(sessionId);
       setConfirmingDelete(null);
     } catch (error) {
       setDeleteError(errorText(error, t));
@@ -132,7 +132,7 @@ const SessionRail: React.FC<{ onNewSession: () => void; onSelectSession?: () => 
             {!collapsedWorkspaces.has(group.key) && <ul className="space-y-1.5 px-2 pb-2">
                 {group.sessions.map((session) => {
                   const active = !creating && session.id === resolvedActiveId;
-                  const confirming = confirmingDelete === session.name;
+                  const confirming = confirmingDelete === session.id;
                   // Duplicate names are legal (one per workspace) — disambiguate by id.
                   const duplicated = sessions.filter((candidate) => candidate.name === session.name).length > 1;
                   return (
@@ -187,7 +187,7 @@ const SessionRail: React.FC<{ onNewSession: () => void; onSelectSession?: () => 
                           aria-label={t('rail.deleteAria', { name: session.name })}
                           onClick={(event) => {
                             event.stopPropagation();
-                            setConfirmingDelete(session.name);
+                            setConfirmingDelete(session.id);
                           }}
                           className="ui-button text-dim/70 hover:text-verdict p-1 shrink-0"
                         >
@@ -200,17 +200,11 @@ const SessionRail: React.FC<{ onNewSession: () => void; onSelectSession?: () => 
                       {confirming && (
                         <div className="flex items-center gap-2 px-3 py-2">
                           <span className="text-xs text-dim flex-1">
-                            {duplicated
-                              ? t('rail.deleteConfirmAll', {
-                                  count: sessions.filter((candidate) => candidate.name === session.name)
-                                    .length,
-                                  name: session.name,
-                                })
-                              : t('rail.deleteConfirm')}
+                            {t('rail.deleteConfirm')}
                           </span>
                           <button
                             type="button"
-                            onClick={() => void handleDelete(session.name)}
+                            onClick={() => void handleDelete(session.id)}
                             className="ui-button text-xs text-verdict border border-verdict/50 rounded-md px-2 py-0.5 hover:bg-verdict/10"
                           >
                             {t('rail.delete')}

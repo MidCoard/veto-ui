@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useEffect, useState, useSyncExternalStore, useRef } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import { frontendModules, loadFrontend, type Registration } from '../../plugins/runtime';
-import { observePluginConnection, pluginConnected, subscribePluginResource } from '../../plugins/events';
+import { observePluginConnection, pluginConnected } from '../../plugins/events';
+import { subscribeSessionAction } from '../../state/sessionActions';
 import { listSessionAgents } from '../../api/endpoints';
 import type { ToolIdentity, ToolPresentationProps, PluginContext } from '../../plugins/api';
 
@@ -65,7 +66,7 @@ export function FrontendPlugins({ session, agent, children, onOpenAgent }: { ses
       } catch { if (!controller.signal.aborted && request === generation) setFailure(`${session}:${agent}`); }
     };
     const recover = () => { if (document.visibilityState === 'visible') void refresh(); };
-    const unsubscribe = subscribePluginResource(session, 'plugin-frontend', () => void refresh(true), controller.signal);
+    const unsubscribe = subscribeSessionAction(session, 'plugin-frontend', () => void refresh(true), controller.signal);
     const reconnect = observePluginConnection(() => { if (pluginConnected()) void refresh(); });
     window.addEventListener('focus', recover);
     document.addEventListener('visibilitychange', recover);
@@ -90,7 +91,7 @@ export function useFrontendReference(tokenType: string) {
   return { Component: registration.references.get(tokenType)!, context: context(scope, registration, lang, connected), id: registration.module.id };
 }
 function context(scope: Scope, registration: Registration, locale: string, connected: boolean): PluginContext {
-  return { session: scope.session, agent: scope.agent, locale, connected, openAgent: scope.openAgent, invoke: registration.invoke, subscribe: registration.subscribe };
+  return { session: scope.session, agent: scope.agent, locale, connected, openAgent: scope.openAgent, invoke: registration.invoke, subscribeAction: registration.subscribeAction, subscribeRecovery: registration.subscribeRecovery };
 }
 export function FrontendReference({ tokenType, reference, fallback }: { tokenType: string; reference: string; fallback: React.ReactNode }) {
   const entry = useFrontendReference(tokenType);

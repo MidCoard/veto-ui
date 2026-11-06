@@ -37,7 +37,6 @@ export class SessionResource<T> {
   invalidate = (): void => {
     if (this.disposed) return;
     this.generation += 1;
-    if (!this.snapshot.stale) this.update({ ...this.snapshot, stale: true });
     this.schedule();
   };
 
@@ -62,7 +61,7 @@ export class SessionResource<T> {
       const data = await this.fetch(controller.signal);
       if (this.disposed || controller.signal.aborted) return;
       this.applied = generation;
-      this.update({ data, loading: false, stale: generation !== this.generation, error: null });
+      this.update({ data, loading: false, stale: false, error: null });
     } catch (error) {
       if (!this.disposed && !controller.signal.aborted) {
         this.update({ ...this.snapshot, loading: false, stale: true, error });
@@ -70,7 +69,7 @@ export class SessionResource<T> {
     } finally {
       if (this.request === controller) {
         this.request = null;
-        // Only a new invalidation retries a failed request, never the failure itself.
+        // A newer Action during this request needs one follow-up snapshot.
         if (generation !== this.generation) this.schedule();
       }
     }

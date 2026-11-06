@@ -6,14 +6,14 @@
  *   messages arrive already localized.
  * - Normalizes the backend's three error shapes into ApiError:
  *     1. {"status":"error","message":"..."}        (auth / tasks / veto)
- *     2. {"error":"..."}                            (prompt endpoint)
+ *     2. {"error":"..."}                            (plain error response)
  *     3. {"timestamp","status","error","message"}   (Spring default for thrown exceptions)
  * - 401 responses notify onUnauthorized (tokens are in-memory server-side,
  *   so a backend restart invalidates them → UI routes back to login).
  */
 
 import { currentLang } from '../i18n/lang';
-import { backendApiUrl } from '../config/backend';
+import { backendApiUrl, getBackendAddress, normalizeBackendAddress } from '../config/backend';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -25,17 +25,17 @@ export class ApiError extends Error {
   }
 }
 
-const TOKEN_KEY = 'veto.session.token';
+const tokenKey = (origin: string): string => `veto.session.token:${normalizeBackendAddress(origin)}`;
 
-export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+export function getToken(origin = getBackendAddress()): string | null {
+  return localStorage.getItem(tokenKey(origin));
 }
 
-export function setToken(token: string | null): void {
+export function setToken(token: string | null, origin = getBackendAddress()): void {
   if (token === null) {
-    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(tokenKey(origin));
   } else {
-    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(tokenKey(origin), token);
   }
 }
 
@@ -96,7 +96,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  const token = getToken();
+  const origin = getBackendAddress();
+  const token = getToken(origin);
   if (token !== null) {
     headers['X-Veto-Session-Token'] = token;
   }
@@ -114,17 +115,18 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     }
   }
 
-  const requestUrl = backendApiUrl(path);
+  const requestUrl = backendApiUrl(path, origin);
   try {
     const response = await fetch(requestUrl, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: timeoutController.signal,
+      redirect: 'error',
     });
-    if (response.status === 401 && token !== null && token === getToken() && requestUrl === backendApiUrl(path)) {
-      setToken(null);
-      unauthorizedHandler?.();
+    if (response.status === 401 && token !== null && token === getToken(origin)) {
+      setToken(null, origin);
+      if (origin === getBackendAddress()) unauthorizedHandler?.();
     }
 
     if (response.status === 204) {

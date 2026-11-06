@@ -1,7 +1,7 @@
 import * as React from 'react';
 import CodeBlock from '../components/CodeHighlight';
 import Markdown from '../components/StreamingMarkdown';
-import { subscribePluginResource } from './events';
+import { subscribePluginRecovery, subscribePluginAction } from './events';
 import { apiRequest } from '../api/client';
 import type { FrontendHost, FrontendModule, FrontendPlugin, Json, PanelProps, PluginContext, ReferenceProps } from './api';
 
@@ -13,7 +13,8 @@ export interface Registration {
   tools: Map<string, import('./api').ToolRenderer>;
   panels: Map<string, React.ComponentType<PanelProps>>;
   inspectors: Map<string, { labels: Record<string, string>; Component: React.ComponentType<PanelProps> }>;
-  subscribe: PluginContext['subscribe'];
+  subscribeRecovery: PluginContext['subscribeRecovery'];
+  subscribeAction: PluginContext['subscribeAction'];
   invoke: PluginContext['invoke'];
   dispose(): void;
 }
@@ -96,6 +97,6 @@ export function activateFrontend(plugin: FrontendPlugin, module: FrontendModule,
     if (result !== undefined && typeof result !== 'function') throw new Error('activate must return a disposer or undefined');
     cleanup = result;
     activating = false;
-    return { instance: ++registrationInstance, module, references, panels, inspectors, tools, invoke, subscribe: (resource, listener) => subscribePluginResource(session, resource, listener, lifetime.signal), dispose };
+    return { instance: ++registrationInstance, module, references, panels, inspectors, tools, invoke, subscribeAction: (topic, listener) => subscribePluginAction(session, `${module.pluginId}:${topic}`, listener, lifetime.signal), subscribeRecovery: listener => subscribePluginRecovery(listener, lifetime.signal), dispose };
   } catch (failure) { dispose(); throw failure; }
 }

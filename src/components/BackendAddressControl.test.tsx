@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { I18nProvider } from '../i18n/I18nContext';
-import { AuthProvider } from '../state/AuthContext';
+import BackendAddressControl from './BackendAddressControl';
+import { AuthProvider, useAuth } from '../state/AuthContext';
 import LoginGate from './LoginGate';
 
 const available = (setupNeeded = false, authenticated = false) => new Response(
-  JSON.stringify({ setupNeeded, authenticated }), { status: 200 },
+  JSON.stringify({ setupNeeded, authenticated, userId: authenticated ? '00000000-0000-0000-0000-000000000001' : null, username: authenticated ? 'alice' : null, role: authenticated ? 'ADMIN' : null }), { status: 200 },
 );
 const fetchMock = vi.fn<typeof fetch>();
 const mount = async () => {
@@ -50,32 +51,32 @@ describe('automatic backend entrance', () => {
     expect(screen.queryByLabelText('Username')).not.toBeInTheDocument();
   });
 
-  it('does not probe invalid ports or persist an unreachable port', async () => {
+  it('does not probe invalid addresses or persist an unreachable address', async () => {
     fetchMock.mockImplementation(async () => available());
     await mount();
-    fireEvent.change(screen.getByLabelText('Backend port'), { target: { value: '70000' } });
-    expect(screen.getByLabelText('Backend port')).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(screen.getByLabelText('Backend address'), { target: { value: '70000' } });
+    expect(screen.getByLabelText('Backend address')).toHaveAttribute('aria-invalid', 'true');
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     fetchMock.mockRejectedValue(new TypeError('Offline'));
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Backend port'), { target: { value: '9443' } });
+      fireEvent.change(screen.getByLabelText('Backend address'), { target: { value: 'http://localhost:9443' } });
     });
-    expect(localStorage.getItem('veto.backend.port')).toBe('8443');
+    expect(localStorage.getItem('veto.backend.address')).toBe('http://localhost:8443');
     expect(screen.queryByLabelText('Username')).not.toBeInTheDocument();
   });
 
-  it('ignores an old probe after switching ports and automatically saves the reachable port', async () => {
+  it('ignores an old probe after switching addresses and automatically saves the reachable address', async () => {
     let resolveOld!: (response: Response) => void;
     fetchMock.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }))
       .mockImplementation(async () => available());
     await mount();
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Backend port'), { target: { value: '9443' } });
+      fireEvent.change(screen.getByLabelText('Backend address'), { target: { value: 'http://localhost:9443' } });
     });
     expect(String(fetchMock.mock.calls[1][0])).toContain(':9443/api/auth/status');
     await act(async () => { resolveOld(available(true)); });
-    expect(localStorage.getItem('veto.backend.port')).toBe('9443');
+    expect(localStorage.getItem('veto.backend.address')).toBe('http://localhost:9443');
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
     expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
   });
@@ -112,6 +113,17 @@ describe('automatic backend entrance', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('forgets an expired token and recovers the login form on the next probe', async () => {
+    localStorage.setItem('veto.session.token:http://localhost:8443', 'expired');
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockImplementation(async () => available());
+    await mount();
+    expect(localStorage.getItem('veto.session.token:http://localhost:8443')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(fetchMock.mock.calls[1][1]?.headers).toEqual({});
+    expect(screen.getByLabelText('Username')).toBeInTheDocument();
+  });
+
   it('rejects blank credentials inline and focuses the first invalid field without an auth request', async () => {
     fetchMock.mockResolvedValue(available());
     await mount();
@@ -140,15 +152,15 @@ describe('automatic backend entrance', () => {
     expect(password).toHaveFocus();
     expect(password).toHaveAccessibleDescription('密码至少需要 8 个字符。');
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    const port = screen.getByRole('textbox', { name: /端口/ });
-    fireEvent.change(port, { target: { value: '8555' } });
+    const port = screen.getByRole('textbox', { name: '后端地址' });
+    fireEvent.change(port, { target: { value: 'http://localhost:8555' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(view.container.querySelector('#veto-password')).toHaveValue('');
     expect(screen.queryByText('密码至少需要 8 个字符。')).not.toBeInTheDocument();
   });
 
   it('preserves password whitespace and permits short existing passwords at sign in', async () => {
-    fetchMock.mockResolvedValueOnce(available()).mockResolvedValue(new Response(JSON.stringify({ token: 'test', username: 'alice', role: 'ADMIN' }), { status: 200 }));
+    fetchMock.mockResolvedValueOnce(available()).mockResolvedValue(new Response(JSON.stringify({ token: 'test', userId: '00000000-0000-0000-0000-000000000001', username: 'alice', role: 'ADMIN' }), { status: 200 }));
     await mount();
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: ' alice ' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: ' x ' } });
@@ -158,11 +170,55 @@ describe('automatic backend entrance', () => {
   });
 
   it('restores an authenticated session and stops entrance polling', async () => {
-    localStorage.setItem('veto.session.token', 'test-token');
+    localStorage.setItem('veto.session.token:http://localhost:8443', 'test-token');
     fetchMock.mockResolvedValue(available(false, true));
     await mount();
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][1]?.headers).toEqual({ 'X-Veto-Session-Token': 'test-token' });
   });
+
+  it('restores only the selected remote origin credential after changing servers', async () => {
+    localStorage.setItem('veto.session.token:https://remote.example', 'remote-token');
+    fetchMock.mockResolvedValueOnce(available()).mockResolvedValue(available(false, true));
+    await mount();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Backend address'), { target: { value: 'https://remote.example' } });
+    });
+    expect(fetchMock.mock.calls[0][1]?.headers).toEqual({});
+    expect(fetchMock.mock.calls[1][0]).toBe('https://remote.example/api/auth/status');
+    expect(fetchMock.mock.calls[1][1]?.headers).toEqual({ 'X-Veto-Session-Token': 'remote-token' });
+    expect(fetchMock.mock.calls[1][1]?.redirect).toBe('error');
+    expect(localStorage.getItem('veto.session.token:https://remote.example')).toBe('remote-token');
+  });
+  it('keeps signed-in preferences mounted while drafting and validates before explicitly connecting', async () => {
+    localStorage.setItem('veto.session.token:http://localhost:8443', 'local-token');
+    localStorage.setItem('veto.session.token:https://remote.example', 'remote-token');
+    fetchMock.mockImplementation(async () => available(false, true));
+    const Preferences = () => {
+      const { status, role } = useAuth();
+      return <><output data-testid="identity">{status}:{role}</output><BackendAddressControl /></>;
+    };
+    await act(async () => {
+      render(<I18nProvider><AuthProvider><Preferences /></AuthProvider></I18nProvider>);
+    });
+    expect(screen.getByTestId('identity')).toHaveTextContent('signedIn:ADMIN');
+    const address = screen.getByLabelText('Backend address');
+    fireEvent.change(address, { target: { value: 'https://' } });
+    expect(screen.getByTestId('identity')).toHaveTextContent('signedIn:ADMIN');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(address).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('identity')).toHaveTextContent('signedIn:ADMIN');
+    fireEvent.change(address, { target: { value: 'https://remote.example' } });
+    fireEvent.keyDown(address, { key: 'Enter', isComposing: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.keyDown(address, { key: 'Enter' }); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toBe('https://remote.example/api/auth/status');
+    expect(fetchMock.mock.calls[1][1]?.headers).toEqual({ 'X-Veto-Session-Token': 'remote-token' });
+    expect(localStorage.getItem('veto.session.token:http://localhost:8443')).toBe('local-token');
+    expect(screen.getByTestId('identity')).toHaveTextContent('signedIn:ADMIN');
+  });
+
 });

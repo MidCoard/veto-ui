@@ -1,5 +1,5 @@
 import { resetSessionResources, sessionResources, recoverSessionResources } from '../../state/sessionResources';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getSessionRecords, listSessionAgents } from '../../api/endpoints';
 import { I18nProvider } from '../../i18n/I18nContext';
@@ -208,12 +208,20 @@ describe('SessionRecordsView', () => {
   });
 
   it('switches tool records between rendered and raw payloads', async () => {
+    const initial = await getSessionRecords('trace-session');
+    vi.mocked(getSessionRecords).mockResolvedValue({ ...initial, records: initial.records.map(record =>
+      record.turnNumber === 7 ? { ...record, payload: { ...record.payload, diagnostic: 'x'.repeat(32 * 1024) + 'raw-payload-tail' } } : record) });
     render(<I18nProvider><SessionRecordsView /></I18nProvider>);
     const rawButtons = await screen.findAllByRole('button', { name: 'Raw TOOL_RESPONSE' });
     const card = rawButtons[0].closest('article')!;
     fireEvent.click(rawButtons[0]);
     expect(rawButtons[0]).toHaveAttribute('aria-pressed', 'true');
     expect(card.querySelector('pre')).toHaveTextContent('"success": true');
+    expect(card.querySelector('pre')?.textContent).toHaveLength(32 * 1024);
+    expect(card).not.toHaveTextContent('raw-payload-tail');
+    fireEvent.click(within(card).getByRole('button', { name: /Show more/ }));
+    expect(card.querySelector('pre')).toHaveTextContent('raw-payload-tail');
+    expect(within(card).queryByRole('button', { name: /Show more/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Rendered TOOL_RESPONSE' })[0]);
     expect(screen.getByText('green result')).toBeInTheDocument();
   });
@@ -416,15 +424,17 @@ describe('SessionRecordsView', () => {
     view.unmount();
   });
 
-  it('does not poll while idle', async () => {
+  it('does not poll observed records or refresh after unmount', async () => {
     vi.useFakeTimers();
     try {
       const view = render(<I18nProvider><SessionRecordsView /></I18nProvider>);
       await act(async () => {});
       expect(getSessionRecords).toHaveBeenCalledTimes(1);
-      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2250); });
       expect(getSessionRecords).toHaveBeenCalledTimes(1);
       view.unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+      expect(getSessionRecords).toHaveBeenCalledTimes(1);
     } finally { vi.useRealTimers(); }
   });
 

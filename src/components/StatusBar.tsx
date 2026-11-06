@@ -7,7 +7,7 @@ import { connectionLabelKeys as dotLabelKeys } from '../lib/connectionStatus';
 import { currentLang } from '../i18n/lang';
 
 /**
- * StatusBar — wordmark, bus connection dot with a collapsible activity popover,
+ * StatusBar — wordmark, connection status and notifications when present,
  * settings gear, authed username, sign-out. Language + theme live ONLY in
  * Settings → Preferences (one canonical surface). The dot's color is the whole
  * connection story: pass = connected, accent = connecting/reconnecting,
@@ -52,6 +52,7 @@ const StatusBar: React.FC<StatusBarProps> = ({
   const { t } = useI18n();
   const [activityOpen, setActivityOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const ConnectionLabel = busActivity.length > 0 ? 'button' : 'span';
 
   useEffect(() => {
     if (!activityOpen) return;
@@ -87,25 +88,22 @@ const StatusBar: React.FC<StatusBarProps> = ({
       </span>
 
       <div className="relative" ref={popoverRef}>
-        <button
-          type="button"
-          onClick={() => setActivityOpen((open) => !open)}
-          aria-expanded={activityOpen}
-          aria-label={t('status.busActivityAria', { status: t(dotLabelKeys[busStatus]) })}
-          className="ui-button flex items-center gap-2 px-2 py-1 rounded-md hover:bg-raised"
+        <ConnectionLabel
+          type={busActivity.length > 0 ? "button" : undefined}
+          onClick={busActivity.length > 0 ? () => setActivityOpen((open) => !open) : undefined}
+          aria-expanded={busActivity.length > 0 ? activityOpen : undefined}
+          aria-label={busActivity.length > 0 ? t('status.busActivityAria', { status: t(dotLabelKeys[busStatus]) }) : t(dotLabelKeys[busStatus])}
+          className={`flex items-center gap-2 px-2 py-1 rounded-md ${busActivity.length > 0 ? "ui-button hover:bg-raised" : ""}`}
         >
           <span className={`w-2 h-2 rounded-full ${dotStyles[busStatus]}`} />
           <span className="hidden sm:inline font-mono text-xs text-dim">{t(dotLabelKeys[busStatus])}</span>
-        </button>
+        </ConnectionLabel>
 
-        {activityOpen && (
+        {activityOpen && busActivity.length > 0 && (
           <div className="absolute left-0 top-full mt-2 w-80 max-h-72 overflow-y-auto bg-raised border border-rule rounded-lg shadow-2xl z-50">
             <div className="px-3 py-2 border-b border-rule font-display text-[11px] uppercase tracking-[0.14em] text-dim">
               {t('status.busActivity')}
             </div>
-            {busActivity.length === 0 ? (
-              <p className="px-3 py-3 text-sm text-dim">{t('status.busEmpty')}</p>
-            ) : (
               <ul className="divide-y divide-rule/60">
                 {busActivity.map((item) => (
                   <li key={item.id} className="px-3 py-2">
@@ -119,7 +117,6 @@ const StatusBar: React.FC<StatusBarProps> = ({
                   </li>
                 ))}
               </ul>
-            )}
           </div>
         )}
       </div>

@@ -22,7 +22,7 @@ describe('entriesFromHistory', () => {
     const raw = '{"checks":["verify the result"]}';
     const turns = [turn(2, 'ASSISTANT_THOUGHT', { response: raw, response_format: 'text', provider_reasoning: true })];
     expect(entriesFromHistory(turns)[0]).toMatchObject({ kind: 'thought', text: raw, plainThought: true });
-    expect(reconcileLocal(turns, [liveEntry('thought', raw)])).toEqual([]);
+    expect(reconcileLocal(turns, [liveEntry('thought', raw, 2)])).toEqual([]);
   });
   it('links shared output only by explicit call ID and counts a retry once', () => {
     const turns = [
@@ -192,20 +192,21 @@ describe('entriesFromHistory stable ids', () => {
 });
 
 describe('liveEntry', () => {
-  it('carries seq -1 — no persisted turn, never a fake T label', () => {
-    expect(liveEntry('thought', 'thinking')).toMatchObject({
+  it('shares the persisted turn identity before REST arrives', () => {
+    expect(liveEntry('thought', 'thinking', 2)).toMatchObject({
+      id: 'h-2',
       kind: 'thought',
-      seq: -1,
+      seq: 2,
       live: true,
     });
   });
 });
 
 describe('reconcileLocal', () => {
-  it('matches diagnostic thoughts by original stream text, one-for-one', () => {
-    const locals = [liveEntry('thought', '```json'), liveEntry('thought', '```json'), liveEntry('thought', '{broken')];
-    expect(reconcileLocal([turn(1, 'ASSISTANT_THOUGHT', { response: '```json' })], locals).map(entry => entry.text)).toEqual(['```json', '{broken']);
-    expect(reconcileLocal([turn(2, 'ASSISTANT_THOUGHT', { response: JSON.stringify({ thought: '```json' }) })], locals).map(entry => entry.text)).toEqual(['```json', '{broken']);
+  it('matches thoughts by turn rather than their displayed text', () => {
+    const locals = [liveEntry('thought', '```json', 1), liveEntry('thought', '```json', 2), liveEntry('thought', '{broken', 3)];
+    expect(reconcileLocal([turn(1, 'ASSISTANT_THOUGHT', { response: '```json' })], locals).map(entry => entry.seq)).toEqual([2, 3]);
+    expect(reconcileLocal([turn(2, 'ASSISTANT_THOUGHT', { response: JSON.stringify({ thought: '```json' }) })], locals).map(entry => entry.seq)).toEqual([1, 3]);
   });
   it('drops the local user entry once its USER_PROMPT turn persists', () => {
     const local = [userEntry('hello agent')];
@@ -214,9 +215,9 @@ describe('reconcileLocal', () => {
 
   it('drops live thought/message entries covered by history, keeping later live ones', () => {
     const local = [
-      liveEntry('thought', 'first thought'),
-      liveEntry('thought', 'second thought'),
-      liveEntry('message', 'partial reply'),
+      liveEntry('thought', 'first thought', 2),
+      liveEntry('thought', 'second thought', 3),
+      liveEntry('message', 'partial reply', 4),
     ];
     const remaining = reconcileLocal(
       [turn(2, 'ASSISTANT_THOUGHT', { response: JSON.stringify({ thought: 'first thought' }) })],
@@ -243,7 +244,7 @@ describe('deriveEntries', () => {
   it('appends local entries after the persisted ones', () => {
     const ledger = {
       turns: [turn(1, 'USER_PROMPT', { content: 'hi' })],
-      local: [liveEntry('thought', 'thinking')],
+      local: [liveEntry('thought', 'thinking', 2)],
     };
     expect(deriveEntries(ledger).map((entry) => entry.kind)).toEqual(['user', 'thought']);
   });
@@ -255,6 +256,8 @@ describe('deriveEntries', () => {
 
 describe('mergeVetoes', () => {
   const veto = (callId: string): PendingVeto => ({
+    seq: 42,
+    agentId: 'agent',
     callId,
     toolName: 'run_command',
     args: {},
@@ -289,7 +292,7 @@ it('does not replay restored context as fresh tool execution', () => {
 });
 
 it('preserves the server timestamp on live entries', () => {
-  expect(liveEntry('message', 'hello', '2026-09-09T10:11:12Z').timestamp).toBe('2026-09-09T10:11:12Z');
+  expect(liveEntry('message', 'hello', 2, '2026-09-09T10:11:12Z').timestamp).toBe('2026-09-09T10:11:12Z');
 });
 
 describe('durable execution failures', () => {

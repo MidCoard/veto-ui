@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Project Veto — UI & Presentation Engine (C1) + Memory & Context System (C2)",
+  "description": "Project Veto \u2014 UI & Presentation Engine (C1) + Memory & Context System (C2)",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build && vite build --config vite.diagram.config.ts",

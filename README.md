@@ -15,24 +15,23 @@ the sign-in page or **Settings → Preferences**; the selection is persisted in
   `POST /api/auth/login` (or `POST /api/auth/setup` on first run), sent on every request
   as the `X-Veto-Session-Token` header. Tokens are in-memory server-side: a backend
   restart invalidates them and the UI routes back to sign-in.
-- **WebSocket bus** — `ws://localhost:8443/ws/veto/bus`. The endpoint is SockJS-only
-  (raw upgrades on the base path are rejected), so the client speaks the SockJS
-  websocket transport directly (`/ws/veto/bus/<server>/<session>/websocket` with
-  `o` / `a[...]` / `h` framing). It carries `DeltaFrame` JSON
-  (`{sessionId, sequence, emittedAt, kind, text, attrs}`) for assistant output, tool
-  activity, approvals, background tasks, compaction, errors, and episode completion.
-  The connection URL carries the Veto login token; the backend only forwards frames for
-  sessions owned by that user.
-- **Prompts** — `POST /api/sessions/{name}/prompt` returns a `202` acknowledgement after
-  enqueueing the episode. Live progress arrives through the WebSocket bus;
-  `EPISODE_DONE` ends the in-flight UI state, and
-  `GET /api/sessions/{name}/history` remains the authoritative interactive ledger.
+- **WebSocket bus** — `ws://localhost:8443/ws/veto/bus`. Each native WebSocket message
+  carries one JSON `Frame` using protocol baseline 5. Typed Delta, approval,
+  Done/Error and Action frames carry session/agent scopes. The connection URL
+  carries the login token; only owned-session output is delivered. Runtime
+  validation, wire schemas and shared fixtures live in `src/protocol`.
+- **Prompts** — both composers send `Request` with a positive connection sequence,
+  persisted session UUID, optional agent ID and unchanged raw input. The draft
+  clears only after matching `RequestAccepted`. Rejection, timeout or uncertain
+  disconnect preserves input; reconnect never replays submissions. REST execution
+  snapshots own busy state and history owns captured conversation text.
 - **Records** — `GET /api/sessions/{name}/records` returns the complete append-only trace,
   including `AGENT_INIT`, rewind boundaries, records superseded by rewind, and aggregate
   tool usage. Superseded records remain visible with their projection state.
-- **Cancel** — `POST /api/sessions/{name}/cancel` declines pending approval waits. The UI
-  detaches from the current run and refreshes durable history; an episode that is not waiting
-  for approval may continue on the backend.
+- **Cancel** — `DeclineVetoes` declines pending approval waits in the selected
+  session and awaits correlated `Done`/`Error`. It does not interrupt an execution
+  that is not waiting for approval. Individual cards use exact `VetoResult` replies.
+
 
 The browser connects directly to the configured backend port. `veto-core` allows
 the required CORS requests from local UI origins (`localhost`, `127.0.0.1`, and
@@ -89,7 +88,8 @@ flowchart LR
 - React 18 + TypeScript (strict) + Vite
 - TailwindCSS 3.4 (custom "Audit Ledger" token set)
 - react-markdown + remark-gfm, react-syntax-highlighter
-- Native WebSocket client (`src/bus/VetoBus.ts`) with heartbeat and bounded reconnect
+- Native WebSocket client (`src/bus/VetoBus.ts`) with Hello/Welcome admission, outbound idle keepalives and bounded reconnect. Any send postpones the next heartbeat by 30 seconds; any valid server frame refreshes the independent 90-second receive-idle timeout. HeartbeatAck has no separate pending state or deadline.
+- Shared Veto/VetoResult approval frames; decisions wait for acknowledgement and are never replayed after reconnect
 - Vitest + Testing Library
 
 ## Getting started
@@ -106,7 +106,7 @@ npm test         # vitest run
 ```text
 src/
 ├── api/                  # REST DTOs, transport, and endpoint functions
-├── bus/                  # authenticated SockJS WebSocket transport
+├── bus/                  # authenticated native WebSocket connection and exchanges
 ├── config/               # persisted backend connection settings
 ├── state/                # auth, sessions, live runs, and ledger projection
 ├── components/
@@ -117,3 +117,14 @@ src/
 ├── i18n/                 # English and Simplified Chinese UI text
 └── lib/                  # rendering parsers and shared utilities
 ```
+
+## Full-screen terminal
+
+The independent [terminal](terminal/README.md) package uses TypeScript, Bun and
+OpenTUI/React. From `terminal/`, run `bun install --frozen-lockfile`, then
+`bun start --workspace <path>`. It uses the same `src/protocol` JSON contract as
+the browser and connects to `ws://127.0.0.1:8443/ws/veto/terminal` on the backend's
+shared WebSocket server. The terminal endpoint is local-only and uses interactive
+`/login`; browser connections retain their token-authenticated endpoint. `bun run build` creates a
+native executable for the current OS/architecture. The browser's dependencies and
+React version remain independent.
