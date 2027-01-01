@@ -10,6 +10,8 @@
   ],
   "exclude": [],
   "custom": [
+    "/DESIGN.md",
+    ".veto_terminal_history.json",
     ".codegraph",
     ".pnp",
     ".pnp.js",

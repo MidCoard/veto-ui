@@ -283,6 +283,14 @@ describe('parseGrepSearchArgs', () => {
 });
 
 describe('parseGrepContent', () => {
+  it('keeps numeric colon sequences in matched content instead of changing the source line', () => {
+    expect(parseGrepContent('C:/p/a.txt:7: key:42: value')).toEqual([
+      {path: 'C:/p/a.txt', line: 7, text: 'key:42: value'},
+    ]);
+    expect(parseGrepContent('/p/a.txt:9: https://host:443: detail')).toEqual([
+      {path: '/p/a.txt', line: 9, text: 'https://host:443: detail'},
+    ]);
+  });
   it('splits "path:N: text" rows, keeping Windows drive colons in the path', () => {
     expect(
       parseGrepContent('D:\\src\\Main.java:12: // TODO\n/abs/util/Helper.java:30: // TODO(jess)'),
@@ -315,9 +323,12 @@ describe('toolSummary', () => {
 
   it('summarizes group tools', () => {
     expect(toolSummary('create_group', { task: 'Fix the auth bug' })).toBe('Fix the auth bug');
-    expect(toolSummary('create_node', { nodeId: 'node-1', description: 'patch it' })).toBe(
-      'node-1 — patch it',
+    expect(toolSummary('create_task', { taskId: 'task-1', description: 'patch it' })).toBe(
+      'task-1 — patch it',
     );
+    expect(toolSummary('create_mate', { name: 'Alice', responsibility: 'Review' })).toBe('Alice — Review');
+    expect(toolSummary('cancel_group_task', { taskId: 'task-1' })).toBe('task-1');
+    expect(toolSummary('remove_mate', { mateId: 'mate-1' })).toBe('mate-1');
     expect(toolSummary('remove_node', { nodeId: 'node-2' })).toBe('node-2');
     expect(
       toolSummary('post_message', { type: 'STATUS', receiver: 'LEADER', payload: 're-planned' }),

@@ -1,3 +1,4 @@
+import type { Danger, Relevance } from '../protocol';
 /**
  * DTOs mirroring the veto-core REST API exactly as serialized by Jackson
  * (camelCase, no naming strategy). Source: veto-core controllers + entities.
@@ -13,6 +14,7 @@ export interface LoginRequest {
 /** POST /api/auth/login and /api/auth/setup success body. */
 export interface LoginResponse {
   status: 'ok';
+  userId: string;
   token: string;
   username: string;
   role: 'ADMIN' | 'USER';
@@ -25,10 +27,11 @@ export interface AuthStatus {
   setupNeeded: boolean;
   vaultLocked: boolean;
   activeSessions: number;
-  currentUser: string | null;
+  userId: string | null;
   timestamp: string;
   authenticated: boolean;
-  username?: string;
+  role?: string;
+  username: string | null;
 }
 
 // ---- Sessions (/api/sessions) ----
@@ -43,9 +46,9 @@ export type WireTimestamp = number | string;
 /** SessionEntity — bean getter naming. */
 export interface SessionEntity {
   id: string;
-  owner: string;
+  userId: string;
   name: string;
-  /** CSV of absolute paths, or null. */
+  /** CSV of workspace paths (logical mount paths for TENANT), or null. */
   workspaceRoots: string | null;
   /** Index into workspaceRoots of the root used for relative paths and process execution. */
   currentWorkspaceRootIndex: number;
@@ -57,20 +60,23 @@ export interface SessionEntity {
 
 /** POST /api/sessions request body (CreateSessionRequest record). */
 export interface CreateSessionRequest {
-  pluginIds?: string[];
+  pluginIds: string[];
   pattern: string;
   name?: string;
-  /** CSV of absolute paths. */
-  workspaceRoots: string;
+  /** Workspace paths returned by the picker or entered under the deployment policy. */
+  workspaceRoots: string[];
   toolResultPresentation?: 'BASIC' | 'DETAILED';
 }
 
 // ---- Filesystem browser (/api/fs) ----
 
-/** One subdirectory (or filesystem root) in a browse response. */
+/** One available location or directory; TENANT paths are logical mount paths. */
 export interface FsEntry {
   name: string;
   path: string;
+  declared: boolean;
+  selectable: boolean;
+  expandable: boolean;
 }
 
 /** GET /api/fs/browse response; path/parent are null at the roots level. */
@@ -78,21 +84,27 @@ export interface FsBrowseResponse {
   path: string | null;
   parent: string | null;
   entries: FsEntry[];
+  selectable: boolean;
+  canCreate: boolean;
 }
 
-// ---- HITL vetoes (/api/sessions/{name}/vetoes) ----
+// ---- HITL vetoes (/api/sessions/{sessionId}/vetoes) ----
 
 /** A parked tool call awaiting a human decision. Option names are backend enums. */
 export interface PendingVeto {
+  seq: number;
+  agentId: string;
   callId: string;
   toolName: string;
+  scenario: string;
   args: Record<string, unknown>;
   options: string[];
   /** Screening danger level (backend Danger enum name); undefined when not screened. */
-  danger?: string;
+  danger?: Danger;
+  relevance?: Relevance;
 }
 
-// ---- Prompt (/api/sessions/{name}/prompt) ----
+// ---- Conversation history ----
 
 /** agent/TurnType.java enum names. */
 export type TurnType =
@@ -131,11 +143,11 @@ export interface HistoryTurn {
   turnNumber: number;
   type: TurnType;
   payload: Record<string, unknown>;
-  /** ISO-8601; present on the GET /api/sessions/{name}/history wire shape. */
+  /** ISO-8601; present on the GET /api/sessions/{sessionId}/history wire shape. */
   timestamp?: string;
 }
 
-/** One append-only event from GET /api/sessions/{name}/records, with projection state. */
+/** One append-only event from GET /api/sessions/{sessionId}/records, with projection state. */
 export interface SessionRecord {
   llmUsage?: LlmUsage[];
   usedTokens?: number | null;
@@ -194,16 +206,6 @@ export interface ToolUsage {
   maxDurationMillis: number;
   lastCalledAt: string;
   failuresByCode: Record<string, number>;
-}
-
-/**
- * POST /api/sessions/{name}/prompt 202 ack. The episode starts and returns immediately;
- * progress and the outcome arrive as WS DeltaFrames (EPISODE_DONE ends the run), and
- * GET /api/sessions/{name}/history is the authoritative ledger.
- */
-export interface PromptAck {
-  status: string;
-  sessionId: string;
 }
 
 // ---- System (/api/system) ----
@@ -267,7 +269,7 @@ export interface AgentPatternEntity {
   id: string;
   name: string;
   tier: ModelTier;
-  owner: string;
+  userId: string;
   createdAt: WireTimestamp;
   provider: string;
   model: string;
@@ -275,44 +277,7 @@ export interface AgentPatternEntity {
   credentialKey: string;
 }
 
-// ---- Tasks (/api/tasks) — legacy DAG tasks ----
-
-export interface TaskSummary {
-  id: string;
-  taskType: string;
-  /** DAGPayloadStatus enum name. */
-  status: string;
-  createdAt: WireTimestamp;
-}
-
-export interface TaskListResponse {
-  status: 'ok';
-  total: number;
-  tasks: TaskSummary[];
-  busConnected: boolean;
-  timestamp: string;
-}
-
-export interface TaskDetail {
-  status: string;
-  id: string;
-  taskType: string;
-  dagStatus: string;
-  parameters: Record<string, unknown>;
-  dependencies: unknown[];
-  sourceComponent: string | null;
-  targetComponent: string | null;
-  createdAt: WireTimestamp;
-  updatedAt: WireTimestamp;
-  timestamp: string;
-}
-export interface PluginContextSnapshot {
-  lastRequest: boolean;
-  plugins: { id: string; version: string; tools: string[] }[];
-}
-
 export interface SessionAgent {
-  pluginContext?: PluginContextSnapshot | null;
   executionWait?: string | null;
   userInteractionEnabled?: boolean;
   responsibility?: string | null;

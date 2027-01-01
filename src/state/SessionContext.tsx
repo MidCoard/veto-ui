@@ -1,26 +1,16 @@
-import { publishPluginResource, setPluginConnected, recoverPluginResources } from '../plugins/events';
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import type { VNodeChild } from 'vue';
+import { memoize, useSubscription, createScope, readScope } from './vue';
+import { shallowRef, defineComponent } from 'vue';
+import { publishSessionAction } from './sessionActions';
+import { publishPluginAction, setPluginConnected, recoverPluginFrontends } from '../plugins/events';
+
 import { getToken } from '../api/client';
 import { promptSubmissionError } from '../lib/promptSubmissionError';
-import {
-  cancelSession as postCancelSession,
-  createSession,
-  deleteSession,
-  listSessions,
-  resolveVeto as postResolveVeto,
-  sendPrompt as postPrompt,
-} from '../api/endpoints';
+import { createSession, deleteSession, listSessions } from '../api/endpoints';
 import type { PendingVeto, SessionEntity } from '../api/types';
 import { VetoBus } from '../bus/VetoBus';
-import type { BusMessage, BusStatus, DeltaFrame } from '../bus/VetoBus';
+import type { ControlFrame, SessionDelta } from '../protocol';
+import type { BusStatus } from '../bus/VetoBus';
 import { useI18n } from '../i18n/I18nContext';
 import type { Translate } from '../i18n/I18nContext';
 import { toDate } from '../lib/time';
@@ -30,45 +20,48 @@ import {
   acceptsHistoryUpdate,
   EMPTY_LEDGER,
   errorEntry,
+  statusEntry,
   liveEntry,
   mergeVetoes,
+  vetoKey,
   nextEntryId,
   reconcileLocal,
 } from './ledger';
 import type { LedgerEntry, SessionLedger } from './ledger';
 import type { HistoryTurn } from '../api/types';
 import { tokenUsageFromHistory, type TokenUsage } from '../lib/tokenUsage';
-import { backendApiUrl } from '../config/backend';
-import { sessionResources, resetSessionResources, recoverSessionResources, isSessionResourceName } from './sessionResources';
+import { getBackendAddress } from '../config/backend';
+import {
+  sessionResources,
+  resetSessionResources,
+  recoverSessionResources,
+  isSessionResourceName,
+} from './sessionResources';
 
 /**
  * SessionContext — sessions from REST, one shared VetoBus, and the per-session
  * audit ledger.
  *
- * The ledger is ONE append-based pipeline driven by the backend turn log
- * (GET /api/sessions/{name}/history) as the single source of truth:
- *   - Per session, state is { turns, local } (SessionLedger). Rendered entries
- *     are [...entriesFromHistory(turns), ...local] — chronological by
- *     turnNumber, with absolute T-nn labels straight from the DB.
- *   - The agent's DeltaFrames drive the ledger live: tool-call / tool-result /
- *     episode events trigger an immediate history refetch, and VETO_REQUIRED /
- *     VETO_RESOLVED add/remove the parked-approval card the moment the agent
- *     parks or resumes. Shared snapshots reconcile committed invalidations and
- *     connection/focus recovery; no session-data polling is used.
- *   - Live bus thought/message frames sit in
- *     `local` (appended after the persisted entries) until reconcileLocal
- *     drops them once their turns land in history. Bus frame sequences are
- *     broker-local counters, so live entries render a "…" tag, never a fake
- *     T-nn.
- *   - Prompt submission is fire-and-ack: the POST returns 202 as soon as the
- *     episode is enqueued, and the run's lifecycle rides the bus — EPISODE_DONE
- *     clears the in-flight state, refetches history, and drops the local
- *     transient entries (reconcileLocal keeps unmatched error entries).
- *   - Pending HITL vetoes render inline after the latest entry, in first-seen
- *     order (mergeVetoes); a resolved veto is replaced by the tool_call /
- *     tool_result turns its resolution persisted.
+ * The backend turn log (GET /api/sessions/{sessionId}/history) owns durable content:
+ *   - Each SessionLedger keeps the history snapshot, unmatched local entries
+ *     and live usage. deriveEntries combines them while preserving the turn
+ *     position of local failures.
+ *   - Live thought/message entries use the payload's turnNumber and the same
+ *     stable key as history. Reconciliation runs when either a delta or REST
+ *     snapshot arrives, so REST-first delivery does not duplicate output and
+ *     equal text in different turns remains distinct. The bus sequence is a
+ *     separate delivery counter, not a turn identity.
+ *   - Action frames invalidate the named shared resources; Done/Error refresh
+ *     history, records and runtime snapshots. Connection/focus recovery also
+ *     refreshes shared snapshots; no session-data polling is used.
+ *   - Prompt submission waits for correlated WebSocket admission. Execution
+ *     snapshots own busy state, including work submitted by other connections.
+ *     History alone provides captured user text; drafts never render optimistically.
+ *   - Veto frames expose pending approvals immediately. Interaction snapshots
+ *     reconcile that state. Submitted decisions and tool-result deltas
+ *     remove the matching approval. Durable tool output comes from history.
  *
- * DeltaFrames whose sessionId matches no known session, plus notable bus
+ * SessionDeltas whose sessionId matches no known session, plus notable bus
  * messages, land in `busActivity` (last ~20) — never silently dropped.
  */
 
@@ -84,7 +77,7 @@ export type SessionWorkState = 'working' | 'awaiting' | 'idle';
 
 interface SessionContextValue {
   sessions: SessionEntity[];
-  currentName: string | null;
+  currentSessionId: string | null;
   /** Entries for the currently selected session. */
   entries: LedgerEntry[];
   tokenUsage: TokenUsage;
@@ -93,32 +86,35 @@ interface SessionContextValue {
   elapsedSeconds: number;
   /** Pending HITL vetoes for the current session (parked tool calls). */
   vetoes: PendingVeto[];
-  /** work state per session name — drives the rail's status LEDs. */
+  /** work state per session ID — drives the rail's status LEDs. */
   sessionStates: Record<string, SessionWorkState>;
   busStatus: BusStatus;
   busActivity: BusActivityItem[];
   refresh: () => Promise<void>;
-  select: (name: string) => void;
+  select: (sessionId: string) => void;
   create: (
     pattern: string,
     name: string | undefined,
-    workspaceRootsCsv: string,
+    workspaceRoots: string[],
     toolResultPresentation: 'BASIC' | 'DETAILED',
-    pluginIds?: string[],
+    pluginIds: string[],
   ) => Promise<void>;
-  remove: (name: string) => Promise<void>;
+  remove: (sessionId: string) => Promise<void>;
   sendPrompt: (text: string) => Promise<void>;
-  cancelPrompt: () => void;
-  resolveVeto: (callId: string, option: string) => Promise<void>;
+  sendAgentPrompt: (sessionId: string, agentId: string, text: string) => Promise<void>;
+  notices: Record<string, { text: string; level: 'INFO' | 'WARNING' | 'ERROR' }>;
+  dismissNotice: (key: string) => void;
+  clearNotices: () => void;
+  declineApprovals: () => void;
+  resolveVeto: (displayed: PendingVeto, option: string) => Promise<void>;
 }
 
-const SessionContext = createContext<SessionContextValue | null>(null);
+const SessionContext = createScope<SessionContextValue | null>(null);
 
 const MAX_BUS_ACTIVITY = 20;
 
 /** Stable empty array so `vetoes` doesn't break the context memo when absent. */
 const NO_VETOES: PendingVeto[] = [];
-
 
 /**
  * Most-recently-active first — the backend returns creation order, the rail shows
@@ -131,9 +127,9 @@ function byActivityDesc(a: SessionEntity, b: SessionEntity): number {
 }
 
 /** Bus message types worth surfacing in the bus-activity log. */
-const NOTABLE_BUS_TYPES = ['veto.result', 'dag.received', 'dag.payload', 'dag.result', 'error'];
+const NOTABLE_BUS_TYPES = ['error'];
 
-function summarizeBusMessage(message: BusMessage): string | undefined {
+function summarizeControlFrame(message: ControlFrame): string | undefined {
   const record = message as Record<string, unknown>;
   for (const key of ['reason', 'message', 'decision', 'status']) {
     const value = record[key];
@@ -142,549 +138,652 @@ function summarizeBusMessage(message: BusMessage): string | undefined {
   return undefined;
 }
 
-/**
- * Rebuild a PendingVeto from a VETO_REQUIRED frame's attrs so the approval card
- * appears the moment the agent parks — no waiting on the /vetoes poll. Options
- * arrive as an array of backend enum-name strings; args as an object. Returns
- * null when the frame lacks the callId the resolve path is keyed by.
- */
-function vetoFromFrame(frame: DeltaFrame): PendingVeto | null {
-  const attrs = frame.attrs;
-  const callId = typeof attrs.callId === 'string' ? attrs.callId : null;
-  if (callId === null) return null;
-  const toolName = typeof attrs.toolName === 'string' ? attrs.toolName : frame.text;
-  const args =
-    attrs.args !== null && typeof attrs.args === 'object' && !Array.isArray(attrs.args)
-      ? (attrs.args as Record<string, unknown>)
-      : {};
-  const options = Array.isArray(attrs.options)
-    ? (attrs.options as unknown[]).filter((option): option is string => typeof option === 'string')
-    : [];
-  const danger = typeof attrs.danger === 'string' ? attrs.danger : undefined;
-  return { callId, toolName, args, options, danger };
-}
+export const SessionProvider = defineComponent(
+  (_: { children?: VNodeChild }, { slots }) => {
+    let latestAuthStatus = useAuth().status;
+    let catalogueVersion = 0;
+    let translateLatest: Translate = useI18n().t;
+    const sessionsState = shallowRef<SessionEntity[]>([]);
+    const currentSessionIdState = shallowRef<string | null>(null);
+    const ledgersBySessionState = shallowRef<Record<string, SessionLedger>>({});
+    const noticesState = shallowRef<Record<string, { text: string; level: 'INFO' | 'WARNING' | 'ERROR' }>>({});
+    const clearSessionNotices = useSubscription();
+    const decliningApprovals = new Map<string, symbol>();
+    let connectionEpoch = 0;
+    const runsBySessionState = shallowRef<Record<string, number>>({});
+    const vetoesBySessionState = shallowRef<Record<string, PendingVeto[]>>({});
+    const busyBySessionState = shallowRef<Record<string, boolean>>({});
+    const nowState = shallowRef(0);
+    const busStatusState = shallowRef<BusStatus>('disconnected');
+    const busActivityState = shallowRef<BusActivityItem[]>([]);
+    const admissions = new Map<string, symbol>();
+    let requestCatalogue = () => {};
+    const scheduleCatalogueRefresh = useSubscription();
+    const syncPluginConnection = useSubscription();
+    const syncConnection = useSubscription();
+    const observeHistory = useSubscription();
+    const recoverOnFocus = useSubscription();
+    const observeExecution = useSubscription();
+    const updateElapsedTime = useSubscription();
+    const cacheEntries = memoize();
+    const cacheTokenUsage = memoize();
+    const cacheSessionStates = memoize();
+    const cacheValue = memoize();
 
-export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { status: authStatus } = useAuth();
-  const authStatusRef = useRef(authStatus);
-  authStatusRef.current = authStatus;
-  const catalogueVersion = useRef(0);
-  const { t } = useI18n();
-  // Ref mirror so long-lived callbacks/effects always read the current locale.
-  const tRef = useRef<Translate>(t);
-  tRef.current = t;
+    const clearNotices = () => {
+      noticesState.value = {};
+    };
 
-  const [sessions, setSessions] = useState<SessionEntity[]>([]);
-  const [currentName, setCurrentName] = useState<string | null>(null);
-  const [ledgersBySession, setLedgersBySession] = useState<Record<string, SessionLedger>>({});
-  const ledgersRef = useRef(ledgersBySession);
-  ledgersRef.current = ledgersBySession;
-  const cancelling = useRef(new Map<string, symbol>());
-  const cancellationEpoch = useRef(0);
-  // A prompt run belongs to its session, not to the window: session name →
-  // start millis. Switching sessions must not carry the spinner over.
-  const [runsBySession, setRunsBySession] = useState<Record<string, number>>({});
-  // Authoritative interaction snapshots per session, refreshed by registry events.
-  const [vetoesBySession, setVetoesBySession] = useState<Record<string, PendingVeto[]>>({});
-  const submitting = useRef(new Set<string>());
-  const [busyBySession, setBusyBySession] = useState<Record<string, boolean>>({});
-  const [now, setNow] = useState(0);
-  const [busStatus, setBusStatus] = useState<BusStatus>('disconnected');
-  useEffect(() => { setPluginConnected(busStatus === 'connected'); return () => setPluginConnected(false); }, [busStatus]);
-  const [busActivity, setBusActivity] = useState<BusActivityItem[]>([]);
+    const dismissNotice = (key: string) => {
+      const next = { ...noticesState.value };
+      delete next[key];
+      noticesState.value = next;
+    };
 
-  // Refs the bus listeners read, so the single VetoBus instance never holds
-  // stale closures.
-  const sessionsRef = useRef<SessionEntity[]>([]);
-  sessionsRef.current = sessions;
-  const currentNameRef = useRef<string | null>(null);
-  currentNameRef.current = currentName;
-  // In-flight prompt per session: name → { session id, abort controller }.
-  const inFlightRef = useRef<Map<string, { id: string; controller: AbortController }>>(
-    new Map(),
-  );
-  const appendLocal = useCallback((sessionName: string, entries: LedgerEntry[]): void => {
-    setLedgersBySession((prev) => {
-      const ledger = prev[sessionName] ?? EMPTY_LEDGER;
-      return { ...prev, [sessionName]: { ...ledger, local: [...ledger.local, ...entries] } };
-    });
-  }, []);
-
-  /**
-   * Apply a freshly fetched turn log, including same-length metadata updates
-   * accepted by acceptsHistoryUpdate (keeps object identity —
-   * and the derived entries memo — stable across unchanged snapshots). New turns
-   * reconcile the local entries they now represent.
-   */
-  const applyTurns = useCallback((sessionName: string, turns: HistoryTurn[]): void => {
-    setLedgersBySession((prev) => {
-      const ledger = prev[sessionName] ?? EMPTY_LEDGER;
-      if (!acceptsHistoryUpdate(ledger.turns, turns)) return prev;
-      return {
-        ...prev,
-        [sessionName]: { turns, local: reconcileLocal(turns, ledger.local) },
+    const appendLocal = (sessionId: string, entries: LedgerEntry[]): void => {
+      const ledger = ledgersBySessionState.value[sessionId] ?? EMPTY_LEDGER;
+      ledgersBySessionState.value = {
+        ...ledgersBySessionState.value,
+        [sessionId]: {
+          ...ledger,
+          local: reconcileLocal(ledger.turns ?? [], [...ledger.local, ...entries]),
+        },
       };
-    });
-  }, []);
+    };
 
-  const pushBusActivity = useCallback((label: string, detail?: string): void => {
-    setBusActivity((prev) =>
-      [
+    /**
+     * Apply a freshly fetched turn log, including same-length metadata updates
+     * accepted by acceptsHistoryUpdate (keeps object identity —
+     * and the derived entries memo — stable across unchanged snapshots). New turns
+     * reconcile the local entries they now represent.
+     */
+
+    const applyTurns = (sessionId: string, turns: HistoryTurn[]): void => {
+      const ledger = ledgersBySessionState.value[sessionId] ?? EMPTY_LEDGER;
+      if (!acceptsHistoryUpdate(ledger.turns, turns)) return;
+      ledgersBySessionState.value = {
+        ...ledgersBySessionState.value,
+        [sessionId]: {
+          turns,
+          local: reconcileLocal(turns, ledger.local),
+          liveUsage: ledger.liveUsage?.filter(
+            (usage) =>
+              !turns.some((turn) => turn.llmUsage?.some((measured) => measured.modelCallId === usage.modelCallId)),
+          ),
+        },
+      };
+    };
+
+    const pushBusActivity = (label: string, detail?: string): void => {
+      busActivityState.value = [
         { id: nextEntryId('bus'), at: new Date().toISOString(), label, detail },
-        ...prev,
-      ].slice(0, MAX_BUS_ACTIVITY),
-    );
-  }, []);
-
-  const requestCatalogueRef = useRef<() => void>(() => {});
-
-  // The single shared bus instance, created once for the provider's lifetime.
-  const busRef = useRef<VetoBus | null>(null);
-  if (busRef.current === null) {
-    busRef.current = new VetoBus({
-      onStatus: (status) => setBusStatus(status),
-      onDelta: (frame: DeltaFrame) => {
-        const changedSession = sessionsRef.current.find(session => session.id === frame.sessionId);
-        if (changedSession && (frame.kind === 'RECORD_UPDATED' || frame.kind === 'EPISODE_DONE')) {
-          const resources = sessionResources(changedSession.name, changedSession.id);
-          resources.records.invalidate();
-          resources.history.invalidate();
-          if (frame.kind === 'EPISODE_DONE') resources.agents.invalidate();
-        }
-        if (frame.kind === 'RECORD_UPDATED') { if (!changedSession) requestCatalogueRef.current(); return; }
-        if (changedSession && frame.kind === 'SESSION_INVALIDATED') {
-          const values = frame.attrs.resources;
-          if (Array.isArray(values)) {
-            const resources = sessionResources(changedSession.name, changedSession.id);
-            values.filter((value): value is string => typeof value === 'string').forEach(resource => publishPluginResource(changedSession.name, resource));
-            values.filter(isSessionResourceName).forEach(key => resources[key].invalidate());
-          }
-          return;
-        }
-        if (!changedSession) {
-          pushBusActivity(`frame ${frame.kind}`, frame.text.slice(0, 120));
-          // A catalogue refresh discovers sessions created in another window. The
-          // initial resource read includes changes that preceded discovery.
-          requestCatalogueRef.current();
-          return;
-        }
-        const sessionName = changedSession.name;
-        switch (frame.kind) {
-          case 'ASSISTANT_THOUGHT':
-            if (frame.attrs.agentId !== changedSession.primaryAgentId) return;
-            appendLocal(sessionName, [liveEntry('thought', frame.text, frame.emittedAt)]);
-            return;
-          case 'ASSISTANT_MESSAGE':
-            if (frame.attrs.agentId !== changedSession.primaryAgentId) return;
-            appendLocal(sessionName, [liveEntry('message', frame.text, frame.emittedAt)]);
-            return;
-          case 'VETO_REQUIRED': {
-            sessionResources(sessionName, changedSession.id).interactions.invalidate();
-            // The agent parked — surface the approval card immediately.
-            const veto = vetoFromFrame(frame);
-            if (veto !== null) {
-              setVetoesBySession((prev) => ({
-                ...prev,
-                [sessionName]: mergeVetoes(prev[sessionName] ?? [], [veto]),
-              }));
-            }
-            return;
-          }
-          case 'VETO_RESOLVED': {
-            sessionResources(sessionName, changedSession.id).interactions.invalidate();
-            const callId = typeof frame.attrs.callId === 'string' ? frame.attrs.callId : null;
-            if (callId !== null) {
-              setVetoesBySession((prev) => {
-                const current = prev[sessionName] ?? [];
-                if (!current.some((veto) => veto.callId === callId)) return prev;
-                return {
-                  ...prev,
-                  [sessionName]: current.filter((veto) => veto.callId !== callId),
-                };
-              });
-            }
-            return;
-          }
-          case 'TOOL_CALL':
-          case 'TOOL_RESULT':
-          case 'COMPACTION':
-          case 'TOKEN_USAGE':
-          case 'BREAKER_TRIPPED':
-            // Persisted changes arrive through RECORD_UPDATED. Streaming events do not
-            // issue a second history request before persistence has completed.
-            return;
-          case 'ERROR':
-            // Retain live errors if persistence fails or an older backend has no error record.
-            // The ledger reconciles matching durable execution errors by turn number.
-            if (frame.attrs.agentId !== changedSession.primaryAgentId) return;
-            appendLocal(sessionName, [errorEntry(frame.text, typeof frame.attrs.turnNumber === 'number' ? frame.attrs.turnNumber : undefined)]);
-            return;
-          case 'EPISODE_DONE': {
-            // Completion of one episode cannot clear a newer queued operation.
-            // Reconcile actual runtime state rather than clearing local flags here.
-            const resources = sessionResources(sessionName, changedSession.id);
-            resources.execution.invalidate();
-            resources.interactions.invalidate();
-            requestCatalogueRef.current();
-            return;
-          }
-          default:
-            return;
-        }
-      },
-      onMessage: (message: BusMessage) => {
-        if (NOTABLE_BUS_TYPES.includes(message.type)) {
-          pushBusActivity(message.type, summarizeBusMessage(message));
-        }
-      },
-    });
-  }
-
-  const refresh = useCallback(async (): Promise<void> => {
-    const version = ++catalogueVersion.current;
-    const token = getToken();
-    const origin = backendApiUrl('');
-    const list = (await listSessions()).sort(byActivityDesc);
-    if (version !== catalogueVersion.current || authStatusRef.current !== 'signedIn' || token !== getToken() || origin !== backendApiUrl('')) return;
-    setSessions(list);
-    setCurrentName((current) => {
-      if (current !== null && list.some((session) => session.name === current)) return current;
-      // Default to the latest session (the sorted head), never a random old one.
-      return list.length > 0 ? list[0].name : null;
-    });
-  }, []);
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let disposed = false;
-    requestCatalogueRef.current = () => {
-      if (timer !== null || disposed) return;
-      timer = setTimeout(() => {
-        void refresh().catch(() => undefined).finally(() => { timer = null; });
-      }, 250);
+        ...busActivityState.value,
+      ].slice(0, MAX_BUS_ACTIVITY);
     };
-    return () => { disposed = true; if (timer !== null) clearTimeout(timer); requestCatalogueRef.current = () => {}; };
-  }, [refresh]);
 
-  // Connect the bus and load sessions when signed in; tear down on sign-out.
-  useEffect(() => {
-    if (authStatus === 'signedIn') {
-      busRef.current?.connect();
-      void refresh().catch(() => {
-        // The 401 handler or the rail's own error path surfaces failures.
-      });
-      return () => { catalogueVersion.current += 1; cancellationEpoch.current += 1; cancelling.current.clear(); busRef.current?.disconnect(); };
-    }
-    catalogueVersion.current += 1;
-    busRef.current?.disconnect();
-    setSessions([]);
-    setCurrentName(null);
-    setLedgersBySession({});
-    setRunsBySession({});
-    setVetoesBySession({});
-    inFlightRef.current.forEach(run => run.controller.abort());
-    inFlightRef.current.clear();
-    setBusActivity([]);
-    resetSessionResources();
-    submitting.current.clear();
-    setBusyBySession({});
-  }, [authStatus, refresh]);
-
-  // One history subscription per selected or locally running session. Other sessions
-  // retain dirty cached snapshots until they are observed again.
-  useEffect(() => {
-    if (authStatus !== 'signedIn') return;
-    const names = new Set(Object.keys(runsBySession));
-    if (currentName !== null) names.add(currentName);
-    const subscriptions = [...names].flatMap(name => {
-      const session = sessions.find(candidate => candidate.name === name);
-      if (!session) return [];
-      const history = sessionResources(name, session.id).history;
-      const update = () => {
-        const snapshot = history.getSnapshot();
-        if (snapshot.data !== null) applyTurns(name, snapshot.data);
-      };
-      const unsubscribe = history.subscribe(update);
-      update();
-      return [unsubscribe];
-    });
-    return () => subscriptions.forEach(unsubscribe => unsubscribe());
-  }, [authStatus, currentName, sessions, runsBySession, applyTurns]);
-
-  // Recover observed resources once on connection/focus, using the same coalescing queue.
-  useEffect(() => {
-    if (authStatus !== 'signedIn') return;
-    const recover = () => {
-      if (document.visibilityState !== 'visible') return;
-      if (busStatus !== 'connected') busRef.current?.connect();
-      recoverSessionResources();
-      recoverPluginResources();
-      void refresh().catch(() => undefined);
+    const refresh = async (): Promise<void> => {
+      const version = ++catalogueVersion;
+      const token = getToken();
+      const origin = getBackendAddress();
+      const list = (await listSessions()).sort(byActivityDesc);
+      if (
+        version !== catalogueVersion ||
+        latestAuthStatus !== 'signedIn' ||
+        token !== getToken() ||
+        origin !== getBackendAddress()
+      )
+        return;
+      sessionsState.value = list;
+      if (!list.some((session) => session.id === currentSessionIdState.value)) {
+        currentSessionIdState.value = list[0]?.id ?? null;
+      }
     };
-    if (busStatus === 'connected') { recoverSessionResources(); recoverPluginResources(); }
-    window.addEventListener('focus', recover);
-    document.addEventListener('visibilitychange', recover);
-    return () => {
-      window.removeEventListener('focus', recover);
-      document.removeEventListener('visibilitychange', recover);
+
+    const select = (sessionId: string): void => {
+      currentSessionIdState.value = sessionId;
     };
-  }, [authStatus, busStatus, refresh]);
 
-  // Execution/interaction summaries are observed for each rail session, including
-  // work initiated in another window. Task details only load for the selected session.
-  useEffect(() => {
-    if (authStatus !== 'signedIn') return;
-    const subscriptions: (() => void)[] = [];
-    for (const session of sessions) {
-      const resources = sessionResources(session.name, session.id);
-      const execution = () => {
-        const snapshot = resources.execution.getSnapshot();
-        if (snapshot.data === null || snapshot.stale || snapshot.error !== null) return;
-        setBusyBySession(previous => {
-          const busy = snapshot.data!.some(agent => agent.busy);
-          return previous[session.name] === busy ? previous : { ...previous, [session.name]: busy };
-        });
-        if (submitting.current.has(session.name)) return;
-        const primaryBusy = snapshot.data.some(agent => agent.agentId === session.primaryAgentId && agent.busy);
-        if (!primaryBusy) inFlightRef.current.delete(session.name);
-        setRunsBySession(previous => {
-          if (primaryBusy) return previous[session.name] === undefined ? { ...previous, [session.name]: Date.now() } : previous;
-          if (!(session.name in previous)) return previous;
-          const next = { ...previous }; delete next[session.name]; return next;
-        });
-      };
-      const interactions = () => {
-        const snapshot = resources.interactions.getSnapshot();
-        if (snapshot.data === null || snapshot.stale) return;
-        // Authoritative replacement removes approvals resolved in another window.
-        setVetoesBySession(previous => previous[session.name] === snapshot.data!.vetoes ? previous : { ...previous, [session.name]: snapshot.data!.vetoes });
-      };
-      subscriptions.push(resources.execution.subscribe(execution), resources.interactions.subscribe(interactions));
-      execution(); interactions();
-    }
-    return () => subscriptions.forEach(unsubscribe => unsubscribe());
-  }, [authStatus, sessions, currentName]);
-
-  // Elapsed ticker: re-render once a second while the current session has a run.
-  const pending = currentName !== null && runsBySession[currentName] !== undefined;
-  useEffect(() => {
-    if (!pending) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [pending]);
-  const elapsedSeconds = pending
-    ? Math.max(0, Math.floor((now - runsBySession[currentName as string]) / 1000))
-    : 0;
-
-  const select = useCallback((name: string): void => {
-    setCurrentName(name);
-  }, []);
-
-  const create = useCallback(
-    async (
+    const create = async (
       pattern: string,
       name: string | undefined,
-      workspaceRootsCsv: string,
+      workspaceRoots: string[],
       toolResultPresentation: 'BASIC' | 'DETAILED',
-    pluginIds?: string[],
+      pluginIds: string[],
     ): Promise<void> => {
       const created = await createSession({
         pattern,
         name,
-        workspaceRoots: workspaceRootsCsv,
+        workspaceRoots,
         toolResultPresentation,
         pluginIds,
       });
       // Newest goes to the top of the rail and becomes the selection.
-      setSessions((prev) => [created, ...prev]);
-      setCurrentName(created.name);
-    },
-    [],
-  );
+      sessionsState.value = [created, ...sessionsState.value];
+      currentSessionIdState.value = created.id;
+    };
 
-  const remove = useCallback(
-    async (name: string): Promise<void> => {
-      await deleteSession(name);
-      setSessions((prev) => prev.filter((session) => session.name !== name));
-      setLedgersBySession((prev) => {
-        const next = { ...prev };
-        delete next[name];
-        return next;
-      });
+    const remove = async (sessionId: string): Promise<void> => {
+      const selected = sessionsState.value.find((session) => session.id === sessionId);
+      await deleteSession(sessionId);
+      sessionsState.value = sessionsState.value.filter((session) => session.id !== sessionId);
+      if (selected === undefined) return;
+      {
+        const next = { ...ledgersBySessionState.value };
+        delete next[selected.id];
+        ledgersBySessionState.value = next;
+      }
+      currentSessionIdState.value =
+        currentSessionIdState.value === selected.id ? null : currentSessionIdState.value;
+    };
 
-      setCurrentName((current) => (current === name ? null : current));
-    },
-    [],
-  );
-
-  const sendPrompt = useCallback(
-    async (text: string): Promise<void> => {
-      const sessionName = currentName;
-      const session = sessionsRef.current.find((candidate) => candidate.name === sessionName);
-      if (sessionName === null || session === undefined) throw new Error("Prompt was not accepted");
-      if (inFlightRef.current.has(sessionName)) throw new Error("Prompt was not accepted");
-
-      const controller = new AbortController();
-      inFlightRef.current.set(sessionName, { id: session.id, controller });
-
-      // Render user text only from the backend history after protected-input capture.
-      setRunsBySession((prev) => ({ ...prev, [sessionName]: Date.now() }));
-
+    const submitPrompt = async (sessionId: string, agentId: string | null, text: string): Promise<void> => {
+      const session = sessionsState.value.find((candidate) => candidate.id === sessionId);
+      const key = JSON.stringify([sessionId, agentId]);
+      if (!session || admissions.has(key)) throw new Error('Prompt was not accepted');
+      const operation = Symbol('admission');
+      admissions.set(key, operation);
       const token = getToken();
-      const origin = backendApiUrl('');
-      const stillAuthorized = () => authStatusRef.current === 'signedIn' && token === getToken() && origin === backendApiUrl('');
-      submitting.current.add(sessionName);
-      sessionResources(sessionName, session.id).execution.invalidate();
+      const origin = getBackendAddress();
+      const epoch = connectionEpoch;
+      const stillAuthorized = () =>
+        latestAuthStatus === 'signedIn' &&
+        connectionEpoch === epoch &&
+        token === getToken() &&
+        origin === getBackendAddress() &&
+        sessionsState.value.some((candidate) => candidate.id === sessionId);
+      clearNotices();
       try {
-        await postPrompt(sessionName, text, controller.signal);
-        // 202 ack: the episode runs on the backend from here. Progress and the
-        // outcome arrive as bus events; execution snapshots reconcile the
-        // in-flight state without clearing newer queued work.
+        await sessionBus.request(sessionId, agentId, text);
+        if (!stillAuthorized()) throw new Error('Submission outcome is unconfirmed');
       } catch (error) {
-        if (!stillAuthorized()) throw error;
-        // Submission itself failed (auth / not found / network) — the episode
-        // may be unconfirmed after a network failure. Surface it without retrying;
-        // authoritative execution snapshots recover any work already accepted.
-        inFlightRef.current.delete(sessionName);
-        setRunsBySession((prev) => {
-          const next = { ...prev };
-          delete next[sessionName];
-          return next;
-        });
-        setLedgersBySession((prev) => {
-          const ledger = prev[sessionName] ?? EMPTY_LEDGER;
-          return {
-            ...prev,
-            [sessionName]: {
-              ...ledger,
-              local: ledger.local.filter((entry) => !entry.live),
-            },
-          };
-        });
-        appendLocal(sessionName, [errorEntry(promptSubmissionError(error, tRef.current))]);
-
+        if (stillAuthorized() && agentId === null) {
+          appendLocal(session.id, [errorEntry(promptSubmissionError(error, translateLatest))]);
+        }
         throw error;
       } finally {
-        submitting.current.delete(sessionName);
+        if (admissions.get(key) === operation) admissions.delete(key);
         if (stillAuthorized()) {
-          const resources = sessionResources(sessionName, session.id);
-          resources.execution.invalidate(); resources.records.invalidate(); resources.history.invalidate();
+          const resources = sessionResources(sessionId);
+          resources.execution.invalidate();
+          resources.records.invalidate();
+          resources.history.invalidate();
+          resources.agents.invalidate();
         }
       }
-    },
-    [appendLocal, currentName],
-  );
+    };
 
-  const cancelPrompt = useCallback((): void => {
-    const name = currentNameRef.current;
-    const session = sessionsRef.current.find(candidate => candidate.name === name);
-    if (name === null || !session || cancelling.current.has(session.id)) return;
-    const operation = Symbol('cancel');
-    cancelling.current.set(session.id, operation);
-    const token = getToken();
-    const origin = backendApiUrl('');
-    const epoch = cancellationEpoch.current;
-    const afterTurn = Math.max(0, ...(ledgersRef.current[name]?.turns ?? []).map(turn => turn.turnNumber));
-    const stillAuthorized = () => authStatusRef.current === 'signedIn'
-      && cancellationEpoch.current === epoch && token === getToken() && origin === backendApiUrl('')
-      && sessionsRef.current.some(candidate => candidate.id === session.id && candidate.name === name);
-    void (async () => {
-      try {
-        const outcomes = await Promise.allSettled([
-          postCancelSession(name),
-        ]);
-        if (!stillAuthorized()) return;
-        const confirmed = outcomes.every(outcome => outcome.status === 'fulfilled');
-        appendLocal(name, [errorEntry(tRef.current(confirmed ? 'error.promptCancelled' : 'error.cancelUnconfirmed'), afterTurn)]);
-      } finally {
-        if (cancelling.current.get(session.id) === operation) cancelling.current.delete(session.id);
-        if (stillAuthorized()) {
-          const resources = sessionResources(name, session.id);
+    const sendPrompt = async (text: string): Promise<void> => {
+      const session = sessionsState.value.find((candidate) => candidate.id === currentSessionIdState.value);
+      if (!session) throw new Error('Prompt was not accepted');
+      await submitPrompt(session.id, null, text);
+    };
+
+    const sendAgentPrompt = async (sessionId: string, agentId: string, text: string): Promise<void> => {
+      await submitPrompt(sessionId, agentId, text);
+    };
+
+    const declineApprovals = (): void => {
+      const sessionId = currentSessionIdState.value;
+      const session = sessionsState.value.find((candidate) => candidate.id === sessionId);
+      if (sessionId === null || !session || decliningApprovals.has(session.id)) return;
+      const operation = Symbol('decline-approvals');
+      decliningApprovals.set(session.id, operation);
+      const token = getToken();
+      const origin = getBackendAddress();
+      const epoch = connectionEpoch;
+      const afterTurn = Math.max(
+        0,
+        ...(ledgersBySessionState.value[sessionId]?.turns ?? []).map((turn) => turn.turnNumber),
+      );
+      const stillAuthorized = () =>
+        latestAuthStatus === 'signedIn' &&
+        connectionEpoch === epoch &&
+        token === getToken() &&
+        origin === getBackendAddress() &&
+        sessionsState.value.some((candidate) => candidate.id === session.id);
+      void (async () => {
+        try {
+          await sessionBus.declineVetoes(session.id);
+          if (stillAuthorized())
+            appendLocal(sessionId, [statusEntry(translateLatest('approval.declineConfirmed'), afterTurn)]);
+        } catch {
+          if (stillAuthorized())
+            appendLocal(sessionId, [errorEntry(translateLatest('approval.declineUnconfirmed'), afterTurn)]);
+        } finally {
+          if (decliningApprovals.get(session.id) === operation) decliningApprovals.delete(session.id);
+          if (stillAuthorized()) {
+            const resources = sessionResources(session.id);
+            resources.execution.invalidate();
+            resources.interactions.invalidate();
+            resources.history.invalidate();
+            resources.records.invalidate();
+          }
+        }
+      })();
+    };
+
+    const resolveVeto = async (displayed: PendingVeto, option: string): Promise<void> => {
+      const session = sessionsState.value.find((candidate) => candidate.id === currentSessionIdState.value);
+      if (
+        !session ||
+        !vetoesBySessionState.value[session.id]?.includes(displayed) ||
+        !displayed.options.includes(option)
+      ) {
+        throw new Error('Approval is no longer available');
+      }
+      const { agentId, callId, seq } = displayed;
+      sessionBus.resolveVeto(
+        { type: 'agent', userId: session.userId, session: session.id, agent: agentId },
+        callId,
+        option,
+        seq,
+      );
+      sessionResources(session.id).interactions.invalidate();
+      const key = vetoKey(displayed);
+      vetoesBySessionState.value = {
+        ...vetoesBySessionState.value,
+        [session.id]: (vetoesBySessionState.value[session.id] ?? []).filter(
+          (candidate) => vetoKey(candidate) !== key,
+        ),
+      };
+    };
+
+    const sessionBus = new VetoBus({
+      onStatus: (status) => {
+        busStatusState.value = status;
+        if (status !== 'connected') noticesState.value = {};
+      },
+      onDelta: (frame: SessionDelta) => {
+        const changedSession = sessionsState.value.find((session) => session.id === frame.scope.session);
+        const data = frame.data;
+        if (!changedSession) {
+          pushBusActivity(`delta ${data.type}`, 'text' in data ? data.text.slice(0, 120) : '');
+          requestCatalogue();
+          return;
+        }
+        const sessionId = changedSession.id;
+        const resources = sessionResources(changedSession.id);
+        switch (data.type) {
+          case 'token_usage':
+            if (
+              latestAuthStatus !== 'signedIn' ||
+              sessionId !== currentSessionIdState.value ||
+              frame.scope.agent !== changedSession.primaryAgentId
+            )
+              return;
+            {
+              const ledger = ledgersBySessionState.value[sessionId] ?? EMPTY_LEDGER;
+              if (
+                ledger.liveUsage?.some((usage) => usage.modelCallId === data.modelCallId) ||
+                ledger.turns?.some((turn) =>
+                  turn.llmUsage?.some((usage) => usage.modelCallId === data.modelCallId),
+                )
+              )
+                return;
+              ledgersBySessionState.value = {
+                ...ledgersBySessionState.value,
+                [sessionId]: { ...ledger, liveUsage: [...(ledger.liveUsage ?? []), data] },
+              };
+            }
+            return;
+          case 'progress':
+          case 'notice': {
+            const text = data.type === 'notice' ? data.text : data.content;
+            if (latestAuthStatus !== 'signedIn' || sessionId !== currentSessionIdState.value || !text.trim())
+              return;
+            const key = JSON.stringify([frame.scope.session, frame.scope.agent]);
+            noticesState.value = {
+              ...noticesState.value,
+              [key]: { text, level: data.type === 'notice' ? data.level : 'INFO' },
+            };
+            return;
+          }
+          case 'tool_result':
+            vetoesBySessionState.value = {
+              ...vetoesBySessionState.value,
+              [changedSession.id]: (vetoesBySessionState.value[changedSession.id] ?? []).filter(
+                (veto) => veto.agentId !== frame.scope.agent || veto.callId !== data.callId,
+              ),
+            };
+            resources.interactions.invalidate();
+            return;
+          case 'thought':
+          case 'message':
+            if (frame.scope.agent !== changedSession.primaryAgentId) return;
+            appendLocal(sessionId, [liveEntry(data.type, data.text, data.turnNumber, frame.emittedAt)]);
+            return;
+          default:
+            // Durable records and history are read through their REST resources.
+            return;
+        }
+      },
+      onMessage: (message: ControlFrame) => {
+        if (message.type === 'action') {
+          if (latestAuthStatus !== 'signedIn') return;
+          const session = sessionsState.value.find((value) => value.id === message.scope.session);
+          if (!session) {
+            requestCatalogue();
+            return;
+          }
+          const resources = sessionResources(session.id);
+          message.resources.filter(isSessionResourceName).forEach((key) => resources[key].invalidate());
+          publishSessionAction(session.id, message.resources);
+          return;
+        }
+        if (message.type === 'plugin_action') {
+          const session = sessionsState.value.find((value) => value.id === message.scope.session);
+          if (session && latestAuthStatus === 'signedIn')
+            publishPluginAction(session.id, message.topic, message.data);
+          return;
+        }
+        if (message.type === 'done' || (message.type === 'error' && message.scope.session != null)) {
+          const changed = sessionsState.value.find((session) => session.id === message.scope.session);
+          if (!changed || latestAuthStatus !== 'signedIn') return;
+          if (message.type === 'error' && message.scope.agent === changed.primaryAgentId) {
+            appendLocal(changed.id, [
+              errorEntry(message.content, message.turnNumber >= 0 ? message.turnNumber : undefined),
+            ]);
+          }
+          // Completion cannot clear a newer request. Reconcile authoritative state.
+          const resources = sessionResources(changed.id);
+          resources.records.invalidate();
+          resources.history.invalidate();
+          resources.agents.invalidate();
           resources.execution.invalidate();
           resources.interactions.invalidate();
-          resources.history.invalidate();
-          resources.records.invalidate();
+          requestCatalogue();
+          return;
         }
-      }
-    })();
-  }, [appendLocal]);
-  const resolveVeto = useCallback(async (callId: string, option: string): Promise<void> => {
-    const name = currentNameRef.current;
-    if (name === null) return;
-    await postResolveVeto(name, callId, option);
-      const session = sessionsRef.current.find(candidate => candidate.name === name);
-      if (session) sessionResources(name, session.id).interactions.invalidate();
-    setVetoesBySession((prev) => ({
-      ...prev,
-      [name]: (prev[name] ?? []).filter((veto) => veto.callId !== callId),
-    }));
-  }, []);
+        if (message.type === 'veto') {
+          const changed = sessionsState.value.find((session) => session.id === message.scope.session);
+          if (!changed || changed.userId !== message.scope.userId || latestAuthStatus !== 'signedIn') return;
+          sessionResources(changed.id).interactions.invalidate();
+          const veto: PendingVeto = {
+            seq: message.seq,
+            agentId: message.scope.agent,
+            callId: message.callId,
+            toolName: message.tool,
+            scenario: message.scenario,
+            args: message.args,
+            options: message.options,
+            danger: message.danger ?? undefined,
+            relevance: message.relevance ?? undefined,
+          };
+          {
+            const pending = vetoesBySessionState.value[changed.id] ?? [];
+            const others = pending.filter((item) => item.agentId !== veto.agentId || item.callId !== veto.callId);
+            vetoesBySessionState.value = {
+              ...vetoesBySessionState.value,
+              [changed.id]: mergeVetoes(pending, [...others, veto]),
+            };
+          }
+          return;
+        }
+        if (NOTABLE_BUS_TYPES.includes(message.type)) {
+          pushBusActivity(message.type, summarizeControlFrame(message));
+        }
+      },
+    });
 
-  const currentLedger =
-    currentName !== null ? (ledgersBySession[currentName] ?? EMPTY_LEDGER) : EMPTY_LEDGER;
-  const entries = useMemo(() => deriveEntries(currentLedger), [currentLedger]);
-  const tokenUsage = useMemo(() => tokenUsageFromHistory(currentLedger.turns ?? []), [currentLedger]);
-  const vetoes = currentName !== null ? (vetoesBySession[currentName] ?? NO_VETOES) : NO_VETOES;
-  const sessionStates = useMemo<Record<string, SessionWorkState>>(() => {
-    const states: Record<string, SessionWorkState> = {};
-    for (const session of sessions) {
-      states[session.name] =
-        (vetoesBySession[session.name] ?? []).length > 0
-          ? 'awaiting'
-          : busyBySession[session.name] || runsBySession[session.name] !== undefined
-            ? 'working'
-            : 'idle';
-    }
-    return states;
-  }, [sessions, vetoesBySession, runsBySession, busyBySession]);
+    return () => {
+      const children = slots.default?.();
 
-  const value = useMemo<SessionContextValue>(
-    () => ({
-      sessions,
-      currentName,
-      entries,
-      tokenUsage,
-      pending,
-      elapsedSeconds,
-      vetoes,
-      sessionStates,
-      busStatus,
-      busActivity,
-      refresh,
-      select,
-      create,
-      remove,
-      sendPrompt,
-      cancelPrompt,
-      resolveVeto,
-    }),
-    [
-      sessions,
-      currentName,
-      entries,
-      tokenUsage,
-      pending,
-      elapsedSeconds,
-      vetoes,
-      sessionStates,
-      busStatus,
-      busActivity,
-      refresh,
-      select,
-      create,
-      remove,
-      sendPrompt,
-      cancelPrompt,
-      resolveVeto,
-    ],
-  );
+      const { status: authStatus } = useAuth();
 
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
-};
+      latestAuthStatus = authStatus;
+
+      const { t } = useI18n();
+
+      translateLatest = t;
+
+      const sessions = sessionsState.value;
+      const currentSessionId = currentSessionIdState.value;
+      const ledgersBySession = ledgersBySessionState.value;
+      const notices = noticesState.value;
+      clearSessionNotices(() => {
+        noticesState.value = {};
+      }, [currentSessionId, authStatus]);
+
+      // A prompt run belongs to its session, not to the window: session ID →
+      // start millis. Switching sessions must not carry the spinner over.
+      const runsBySession = runsBySessionState.value;
+      // Authoritative interaction snapshots per session, refreshed by registry events.
+      const vetoesBySession = vetoesBySessionState.value;
+
+      const busyBySession = busyBySessionState.value;
+      const now = nowState.value;
+      const busStatus = busStatusState.value;
+
+      const busActivity = busActivityState.value;
+
+      scheduleCatalogueRefresh(() => {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        let disposed = false;
+        requestCatalogue = () => {
+          if (timer !== null || disposed) return;
+          timer = setTimeout(() => {
+            void refresh()
+              .catch(() => undefined)
+              .finally(() => {
+                timer = null;
+              });
+          }, 250);
+        };
+        return () => {
+          disposed = true;
+          if (timer !== null) clearTimeout(timer);
+          requestCatalogue = () => {};
+        };
+      }, [refresh]);
+
+      syncPluginConnection(() => {
+        setPluginConnected(authStatus === 'signedIn' && busStatus === 'connected');
+        return () => setPluginConnected(false);
+      }, [authStatus, busStatus]);
+
+      // Connect the bus and load sessions when signed in; tear down on sign-out.
+      syncConnection(() => {
+        if (authStatus === 'signedIn') {
+          sessionBus.connect();
+          void refresh().catch(() => {
+            // The 401 handler or the rail's own error path surfaces failures.
+          });
+          return () => {
+            catalogueVersion += 1;
+            connectionEpoch += 1;
+            decliningApprovals.clear();
+            sessionBus.disconnect();
+          };
+        }
+        catalogueVersion += 1;
+        sessionBus.disconnect();
+        sessionsState.value = [];
+        currentSessionIdState.value = null;
+        ledgersBySessionState.value = {};
+        noticesState.value = {};
+        runsBySessionState.value = {};
+        vetoesBySessionState.value = {};
+        admissions.clear();
+        busActivityState.value = [];
+        resetSessionResources();
+        busyBySessionState.value = {};
+      }, [authStatus, refresh]);
+
+      // One history subscription per selected or locally running session. Other sessions
+      // retain dirty cached snapshots until they are observed again.
+      observeHistory(() => {
+        if (authStatus !== 'signedIn') return;
+        const sessionIds = new Set(Object.keys(runsBySession));
+        if (currentSessionId !== null) sessionIds.add(currentSessionId);
+        const subscriptions = [...sessionIds].flatMap((sessionId) => {
+          const session = sessions.find((candidate) => candidate.id === sessionId);
+          if (!session) return [];
+          const history = sessionResources(session.id).history;
+          const update = () => {
+            const snapshot = history.getSnapshot();
+            if (snapshot.data !== null) applyTurns(sessionId, snapshot.data);
+          };
+          const unsubscribe = history.subscribe(update);
+          update();
+          return [unsubscribe];
+        });
+        return () => subscriptions.forEach((unsubscribe) => unsubscribe());
+      }, [authStatus, currentSessionId, sessions, runsBySession, applyTurns]);
+
+      // Recover observed resources once on connection/focus, using the same coalescing queue.
+      recoverOnFocus(() => {
+        if (authStatus !== 'signedIn') return;
+        const recover = () => {
+          if (document.visibilityState !== 'visible') return;
+          if (busStatus !== 'connected') sessionBus.connect();
+          recoverSessionResources();
+          recoverPluginFrontends();
+          void refresh().catch(() => undefined);
+        };
+        if (busStatus === 'connected') recoverSessionResources();
+        window.addEventListener('focus', recover);
+        document.addEventListener('visibilitychange', recover);
+        return () => {
+          window.removeEventListener('focus', recover);
+          document.removeEventListener('visibilitychange', recover);
+        };
+      }, [authStatus, busStatus, refresh]);
+
+      // Execution/interaction summaries are observed for each rail session, including
+      // work initiated in another window. Task details only load for the selected session.
+      observeExecution(() => {
+        if (authStatus !== 'signedIn') return;
+        const subscriptions: (() => void)[] = [];
+        for (const session of sessions) {
+          const resources = sessionResources(session.id);
+          const execution = () => {
+            const snapshot = resources.execution.getSnapshot();
+            if (snapshot.data === null || snapshot.stale || snapshot.error !== null) return;
+            const busy = snapshot.data.some((agent) => agent.busy);
+            if (busyBySessionState.value[session.id] !== busy) {
+              busyBySessionState.value = { ...busyBySessionState.value, [session.id]: busy };
+            }
+            const primaryBusy = snapshot.data.some(
+              (agent) => agent.agentId === session.primaryAgentId && agent.busy,
+            );
+            const runs = runsBySessionState.value;
+            if (primaryBusy && runs[session.id] === undefined) {
+              runsBySessionState.value = { ...runs, [session.id]: Date.now() };
+            } else if (!primaryBusy && session.id in runs) {
+              const next = { ...runs };
+              delete next[session.id];
+              runsBySessionState.value = next;
+            }
+          };
+          const interactions = () => {
+            const snapshot = resources.interactions.getSnapshot();
+            if (!resources.interactions.current || snapshot.data === null || snapshot.stale) return;
+            const { vetoes } = snapshot.data;
+            vetoesBySessionState.value = {
+              ...vetoesBySessionState.value,
+              [session.id]: mergeVetoes(vetoesBySessionState.value[session.id] ?? [], vetoes),
+            };
+          };
+          subscriptions.push(
+            resources.execution.subscribe(execution),
+            resources.interactions.subscribe(interactions),
+          );
+          execution();
+          interactions();
+        }
+        return () => subscriptions.forEach((unsubscribe) => unsubscribe());
+      }, [authStatus, sessions, currentSessionId]);
+
+      // Elapsed ticker: re-render once a second while the current session has a run.
+      const pending = currentSessionId !== null && runsBySession[currentSessionId] !== undefined;
+      updateElapsedTime(() => {
+        if (!pending) return;
+        nowState.value = Date.now();
+        const timer = setInterval(() => (nowState.value = Date.now()), 1000);
+        return () => clearInterval(timer);
+      }, [pending]);
+      const elapsedSeconds = pending
+        ? Math.max(0, Math.floor((now - runsBySession[currentSessionId as string]) / 1000))
+        : 0;
+
+      const currentLedger =
+        currentSessionId !== null ? (ledgersBySession[currentSessionId] ?? EMPTY_LEDGER) : EMPTY_LEDGER;
+      const entries = cacheEntries(() => deriveEntries(currentLedger), [currentLedger]);
+      const tokenUsage = cacheTokenUsage(
+        () => tokenUsageFromHistory(currentLedger.turns ?? [], currentLedger.liveUsage),
+        [currentLedger],
+      );
+      const vetoes = currentSessionId ? (vetoesBySession[currentSessionId] ?? NO_VETOES) : NO_VETOES;
+      const sessionStates = cacheSessionStates<Record<string, SessionWorkState>>(() => {
+        const states: Record<string, SessionWorkState> = {};
+        for (const session of sessions) {
+          states[session.id] =
+            (vetoesBySession[session.id] ?? []).length > 0
+              ? 'awaiting'
+              : busyBySession[session.id] || runsBySession[session.id] !== undefined
+                ? 'working'
+                : 'idle';
+        }
+        return states;
+      }, [sessions, vetoesBySession, runsBySession, busyBySession]);
+
+      const value = cacheValue<SessionContextValue>(
+        () => ({
+          sessions,
+          currentSessionId,
+          entries,
+          tokenUsage,
+          pending,
+          elapsedSeconds,
+          vetoes,
+          sessionStates,
+          busStatus,
+          busActivity,
+          refresh,
+          select,
+          create,
+          remove,
+          sendPrompt,
+          sendAgentPrompt,
+          notices,
+          dismissNotice,
+          clearNotices,
+          declineApprovals,
+          resolveVeto,
+        }),
+        [
+          sessions,
+          currentSessionId,
+          entries,
+          tokenUsage,
+          pending,
+          elapsedSeconds,
+          vetoes,
+          sessionStates,
+          busStatus,
+          busActivity,
+          refresh,
+          select,
+          create,
+          remove,
+          sendPrompt,
+          sendAgentPrompt,
+          notices,
+          dismissNotice,
+          clearNotices,
+          declineApprovals,
+          resolveVeto,
+        ],
+      );
+
+      return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+    };
+  },
+  { name: 'SessionProvider', inheritAttrs: false },
+);
 
 export function useSessions(): SessionContextValue {
-  const context = useContext(SessionContext);
+  const context = readScope(SessionContext);
   if (context === null) {
     throw new Error('useSessions must be used within SessionProvider');
   }

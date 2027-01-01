@@ -1,3 +1,4 @@
+import type { LiveTokenUsage } from '../lib/tokenUsage';
 import type { HistoryTurn, PendingVeto } from '../api/types';
 import { assistantContent } from '../lib/assistantContent';
 import { modelCallUsageAnchors, type ModelCallUsage } from '../lib/modelCallUsage';
@@ -8,8 +9,8 @@ import { modelCallUsageAnchors, type ModelCallUsage } from '../lib/modelCallUsag
  * - `seq` is the turn label (rendered T-01, T-02…). It continues across the
  *   exchanges of a session - the label matches the absolute position in the
  *   conversation, not the position within one prompt. User prompt entries
- *   carry seq 0 and render as "YOU" instead; live entries carry seq -1 (no
- *   persisted turn yet) and render as "…".
+ *   carry seq 0 and render as "YOU" instead. Live assistant entries carry the
+ *   same turn number and entry ID as their persisted counterpart.
  * - `live` marks entries streamed from the WS bus while a prompt is in flight;
  *   they are dropped when the authoritative REST response arrives.
  * - Thoughts and tool results render collapsed by default (see LedgerEntryView).
@@ -29,7 +30,7 @@ export interface LedgerEntry {
   id: string;
   seq: number;
   timestamp?: string;
-  kind: 'user' | 'thought' | 'message' | 'tool_call' | 'tool_result' | 'error';
+  kind: 'user' | 'thought' | 'message' | 'tool_call' | 'tool_result' | 'status' | 'error';
   text: string;
   toolName?: string;
   callId?: string;
@@ -39,7 +40,7 @@ export interface LedgerEntry {
   success?: boolean;
   errorCode?: string;
   live?: boolean;
-  /** Runtime failure position, relative to persisted turns in this agent. */
+  /** Local status or error position, relative to persisted turns in this agent. */
   afterTurn?: number;
 }
 
@@ -61,20 +62,43 @@ export function userEntry(text: string): LedgerEntry {
 }
 
 /**
- * A live entry streamed from the bus while the prompt is in flight. The bus
- * frame's `sequence` is a broker-local counter, NOT the backend turnNumber, so
- * live entries carry seq -1 and render a "…" turn tag until the persisted turn
- * lands in history and replaces them (see reconcileLocal).
+ * Assistant output for one persisted agent turn, received before its REST
+ * snapshot. `turnNumber` comes from the delta payload, not the bus sequence.
+ * The stable ID lets history replace this entry without remounting its view.
  */
-export function liveEntry(kind: 'thought' | 'message', text: string, timestamp = new Date().toISOString()): LedgerEntry {
-  return { id: nextEntryId('live'), seq: -1, kind, text, live: true, timestamp, ...(kind === 'thought' ? { plainThought: true } : {}) };
+export function liveEntry(
+  kind: 'thought' | 'message',
+  text: string,
+  turnNumber: number,
+  timestamp = new Date().toISOString(),
+): LedgerEntry {
+  return {
+    id: `h-${turnNumber}`,
+    seq: turnNumber,
+    kind,
+    text,
+    live: true,
+    timestamp,
+    ...(kind === 'thought' ? { plainThought: true } : {}),
+  };
+}
+
+export function statusEntry(text: string, afterTurn?: number): LedgerEntry {
+  return {
+    id: nextEntryId('status'),
+    seq: 0,
+    kind: 'status',
+    text,
+    timestamp: new Date().toISOString(),
+    afterTurn,
+  };
 }
 
 export function errorEntry(text: string, afterTurn?: number): LedgerEntry {
   return { id: nextEntryId('err'), seq: 0, kind: 'error', text, timestamp: new Date().toISOString(), afterTurn };
 }
 
-// ---- Persisted history (GET /api/sessions/{name}/history) ----
+// ---- Persisted history (GET /api/sessions/{sessionId}/history) ----
 
 function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -100,7 +124,7 @@ function thoughtText(raw: string, plainText = false): string {
  * REWIND, COMPACTION_SUMMARY, USER_INTERRUPT) are skipped.
  *
  * Ids are deterministic (`h-<turnNumber>`): rebuilding from a longer history
- * keeps the same React keys for existing entries, so expand/collapse state
+ * keeps the same Vue keys for existing entries, so expand/collapse state
  * survives the history-driven rebuilds.
  */
 export function entriesFromHistory(turns: HistoryTurn[]): LedgerEntry[] {
@@ -115,7 +139,14 @@ export function entriesFromHistory(turns: HistoryTurn[]): LedgerEntry[] {
     switch (turn.type) {
       case 'EXECUTION_ERROR':
         if (payload.recoverable === true) break;
-        entries.push({ id, timestamp: turn.timestamp, seq: turn.turnNumber, kind: 'error', errorCode: 'EXECUTION_ERROR', text: asString(payload.content) });
+        entries.push({
+          id,
+          timestamp: turn.timestamp,
+          seq: turn.turnNumber,
+          kind: 'error',
+          errorCode: 'EXECUTION_ERROR',
+          text: asString(payload.content),
+        });
         break;
       case 'USER_PROMPT':
         entries.push({ id, timestamp: turn.timestamp, seq: 0, kind: 'user', text: asString(payload.content) });
@@ -143,7 +174,13 @@ export function entriesFromHistory(turns: HistoryTurn[]): LedgerEntry[] {
       case 'TOOL_CALL': {
         const toolName = asString(payload.tool_name);
         const callId = asString(payload.call_id);
-        if (callId !== '' && toolName !== '') { toolNameByCallId.set(callId, toolName); identities.set(callId, {pluginId:asString(payload.plugin_id),localId:asString(payload.tool_local_id)}); }
+        if (callId !== '' && toolName !== '') {
+          toolNameByCallId.set(callId, toolName);
+          identities.set(callId, {
+            pluginId: asString(payload.plugin_id),
+            localId: asString(payload.tool_local_id),
+          });
+        }
         entries.push({
           id,
           timestamp: turn.timestamp,
@@ -180,18 +217,31 @@ export function entriesFromHistory(turns: HistoryTurn[]): LedgerEntry[] {
         break;
     }
   }
-  const turnById = new Map(turns.map(turn => [`h-${turn.turnNumber}`, turn]));
+  const turnById = new Map(turns.map((turn) => [`h-${turn.turnNumber}`, turn]));
   const calls = modelCallUsageAnchors(turns);
-  const firstUser = turns.find(turn => turn.type === 'USER_PROMPT' && turn.payload.restored_from_turn === undefined);
+  const firstUser = turns.find(
+    (turn) => turn.type === 'USER_PROMPT' && turn.payload.restored_from_turn === undefined,
+  );
   for (const entry of entries) {
     const turn = turnById.get(entry.id);
     entry.initialInput = turn !== undefined && turn === firstUser;
     if (turn?.payload.runtimeOutputTokens === 0) entry.runtimeOutputTokens = 0;
     entry.llmUsage = turn?.payload.restored_from_turn === undefined ? turn?.llmUsage : undefined;
     if (turn) entry.responseUsage = calls.get(turn);
-    if (turn && ('usedTokens' in turn || 'tokenCount' in turn || 'usedTokens' in turn.payload || 'tokenCount' in turn.payload)) {
+    if (
+      turn &&
+      ('usedTokens' in turn ||
+        'tokenCount' in turn ||
+        'usedTokens' in turn.payload ||
+        'tokenCount' in turn.payload)
+    ) {
       const value = turn.usedTokens ?? turn.payload.usedTokens ?? turn.tokenCount ?? turn.payload.tokenCount;
-      entry.tokenCount = (turn.tokenCountSource ?? turn.payload.tokenCountSource) === 'estimated' ? null : typeof value === 'number' ? value : null;
+      entry.tokenCount =
+        (turn.tokenCountSource ?? turn.payload.tokenCountSource) === 'estimated'
+          ? null
+          : typeof value === 'number'
+            ? value
+            : null;
       const source = turn.tokenCountSource ?? turn.payload.tokenCountSource;
       entry.tokenCountSource = typeof source === 'string' ? source : null;
     }
@@ -209,6 +259,7 @@ export function entriesFromHistory(turns: HistoryTurn[]): LedgerEntry[] {
  * entries. Runtime errors retain their position relative to persisted turns.
  */
 export interface SessionLedger {
+  liveUsage?: LiveTokenUsage[];
   /** Undefined until the first successful history fetch. */
   turns: HistoryTurn[] | undefined;
   local: LedgerEntry[];
@@ -220,20 +271,22 @@ export const EMPTY_LEDGER: SessionLedger = { turns: undefined, local: [] };
 export function acceptsHistoryUpdate(previous: HistoryTurn[] | undefined, incoming: HistoryTurn[]): boolean {
   if (previous === undefined || incoming.length > previous.length) return true;
   if (incoming.length < previous.length) return false;
-  const attempts = (turn: HistoryTurn) => Array.isArray(turn.llmUsage) ? turn.llmUsage.length : 0;
-  const before = new Map(previous.map(turn => [turn.turnNumber, attempts(turn)]));
-  if (incoming.some(turn => attempts(turn) < (before.get(turn.turnNumber) ?? 0))) return false;
+  const attempts = (turn: HistoryTurn) => (Array.isArray(turn.llmUsage) ? turn.llmUsage.length : 0);
+  const before = new Map(previous.map((turn) => [turn.turnNumber, attempts(turn)]));
+  if (incoming.some((turn) => attempts(turn) < (before.get(turn.turnNumber) ?? 0))) return false;
   return JSON.stringify(previous) !== JSON.stringify(incoming);
 }
 
-/** Keep anchored failures in place as later persisted turns arrive. */
+/** Keep anchored notices and failures in place as later persisted turns arrive. */
 export function deriveEntries(ledger: SessionLedger): LedgerEntry[] {
   const persisted = ledger.turns !== undefined ? entriesFromHistory(ledger.turns) : [];
   const result = [...persisted];
-  for (const entry of ledger.local) {
-    if (entry.kind === 'error' && persisted.some(item => item.kind === 'error' && item.id === `h-${entry.afterTurn}` && item.text === entry.text)) continue;
+  for (const entry of reconcileLocal(ledger.turns ?? [], ledger.local)) {
     const anchor = entry.afterTurn;
-    const index = anchor === undefined ? -1 : result.findIndex(item => /^h-\d+$/.test(item.id) && Number(item.id.slice(2)) > anchor);
+    const index =
+      anchor === undefined
+        ? -1
+        : result.findIndex((item) => /^h-\d+$/.test(item.id) && Number(item.id.slice(2)) > anchor);
     if (index === -1) result.push(entry);
     else result.splice(index, 0, entry);
   }
@@ -247,11 +300,11 @@ function removeFirst(entries: LedgerEntry[], match: (entry: LedgerEntry) => bool
 
 /**
  * Drop local entries now represented in the persisted turns, so nothing
- * renders twice. Matching is FIFO by text (live frames carry no turnNumber,
- * so text is the only reliable key):
+ * renders twice. Assistant output matches its agent turn, so repeated text in
+ * different turns remains distinct and either REST/delta arrival order works:
  * - USER_PROMPT turns consume local user entries.
  * - ASSISTANT_THOUGHT / ASSISTANT_RESPONSE turns consume local live
- *   thought/message entries.
+ *   thought/message entries with the same turn number.
  * Error entries and unmatched locals survive.
  */
 export function reconcileLocal(turns: HistoryTurn[], local: LedgerEntry[]): LedgerEntry[] {
@@ -259,34 +312,30 @@ export function reconcileLocal(turns: HistoryTurn[], local: LedgerEntry[]): Ledg
   for (const turn of turns) {
     switch (turn.type) {
       case 'EXECUTION_ERROR':
-        removeFirst(remaining, entry => entry.kind === 'error' && entry.afterTurn === turn.turnNumber && entry.text === asString(turn.payload.content));
+        removeFirst(
+          remaining,
+          (entry) =>
+            entry.kind === 'error' &&
+            entry.afterTurn === turn.turnNumber &&
+            entry.text === asString(turn.payload.content),
+        );
         break;
       case 'USER_PROMPT': {
         const text = asString(turn.payload.content);
-        removeFirst(
-          remaining,
-          (entry) => entry.kind === 'user' && entry.live !== true && entry.text === text,
-        );
+        removeFirst(remaining, (entry) => entry.kind === 'user' && entry.live !== true && entry.text === text);
         break;
       }
       case 'ASSISTANT_THOUGHT': {
-        const raw = asString(turn.payload.response);
-        let text = raw;
-        try {
-          const envelope: unknown = turn.payload.response_format === 'text' ? { thought: raw } : JSON.parse(raw);
-          text = envelope !== null && typeof envelope === 'object' && 'thought' in envelope && typeof envelope.thought === 'string' ? envelope.thought : '';
-        } catch { /* Plain stream text remains the matching identity, even when rendered as diagnostics. */ }
         removeFirst(
           remaining,
-          (entry) => entry.kind === 'thought' && entry.live === true && entry.text === text,
+          (entry) => entry.kind === 'thought' && entry.live === true && entry.seq === turn.turnNumber,
         );
         break;
       }
       case 'ASSISTANT_RESPONSE': {
-        const text = asString(turn.payload.content);
         removeFirst(
           remaining,
-          (entry) => entry.kind === 'message' && entry.live === true && entry.text === text,
+          (entry) => entry.kind === 'message' && entry.live === true && entry.seq === turn.turnNumber,
         );
         break;
       }
@@ -297,20 +346,24 @@ export function reconcileLocal(turns: HistoryTurn[], local: LedgerEntry[]): Ledg
   return remaining;
 }
 
-/**
- * Merge a fresh /vetoes poll into the previously-rendered list, preserving
- * first-seen order: a parked veto stays at the position it was raised, newly
- * parked vetoes append behind it, resolved ones drop out. Callers key the
- * cards by callId, so stable order keeps the cards' local UI state.
- */
+/** Identity of a single registration within a session, including repeated calls. */
+export function vetoKey(veto: PendingVeto): string {
+  return JSON.stringify([veto.agentId, veto.callId, veto.seq]);
+}
+
+/** Keep live cards in first-seen order, refreshing their details and dropping resolved calls. */
 export function mergeVetoes(prev: PendingVeto[], next: PendingVeto[]): PendingVeto[] {
-  const fresh = new Map(next.map((veto) => [veto.callId, veto]));
-  const kept = prev
-    .filter((veto) => fresh.has(veto.callId))
-    .map((veto) => fresh.get(veto.callId) as PendingVeto);
-  const known = new Set(prev.map((veto) => veto.callId));
-  const added = next.filter((veto) => !known.has(veto.callId));
-  return [...kept, ...added];
+  const fresh = new Map(next.map((veto) => [vetoKey(veto), veto]));
+  const ordered: PendingVeto[] = [];
+  for (const veto of prev) {
+    const key = vetoKey(veto);
+    const updated = fresh.get(key);
+    if (updated) {
+      ordered.push(updated);
+      fresh.delete(key);
+    }
+  }
+  return [...ordered, ...fresh.values()];
 }
 
 /** Conversation-only projection. Preserve the original records and never pair by tool name. */
@@ -323,10 +376,23 @@ export function combineToolEntries(entries: LedgerEntry[]): LedgerEntry[] {
       output.push(entry);
     } else if (entry.kind === 'tool_result') {
       const previous = output[output.length - 1];
-      const index = entry.callId ? calls.get(entry.callId)
-        : previous?.kind === 'tool_call' && !previous.callId && !previous.resultEntry && previous.toolName === entry.toolName && output.filter((item) => item.kind === 'tool_call' && !item.callId && !item.resultEntry && item.toolName === entry.toolName).length === 1 ? output.length - 1 : undefined;
+      const index = entry.callId
+        ? calls.get(entry.callId)
+        : previous?.kind === 'tool_call' &&
+            !previous.callId &&
+            !previous.resultEntry &&
+            previous.toolName === entry.toolName &&
+            output.filter(
+              (item) =>
+                item.kind === 'tool_call' && !item.callId && !item.resultEntry && item.toolName === entry.toolName,
+            ).length === 1
+          ? output.length - 1
+          : undefined;
       if (index === undefined || output[index].resultEntry) output.push(entry);
-      else { output[index] = { ...output[index], resultEntry: entry }; if (entry.callId) calls.delete(entry.callId); }
+      else {
+        output[index] = { ...output[index], resultEntry: entry };
+        if (entry.callId) calls.delete(entry.callId);
+      }
     } else output.push(entry);
   }
   return output;

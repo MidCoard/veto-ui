@@ -8,7 +8,7 @@ import {
   setHttpErrorLocalizer,
   setToken,
 } from './client';
-import { setBackendPort } from '../config/backend';
+import { setBackendAddress } from '../config/backend';
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(body === null ? null : JSON.stringify(body), {
@@ -29,8 +29,8 @@ describe('errorMessageFromBody', () => {
     ).toBe('Not logged in');
   });
 
-  it('falls back to the error field (prompt endpoint shape)', () => {
-    expect(errorMessageFromBody({ error: 'Empty prompt' }, 'x')).toBe('Empty prompt');
+  it('falls back to the error field (plain error response)', () => {
+    expect(errorMessageFromBody({ error: 'Invalid input' }, 'x')).toBe('Invalid input');
   });
 
   it('uses the fallback for unrecognized bodies', () => {
@@ -44,7 +44,7 @@ describe('apiRequest', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(422, {
       code: 'PROTECTED_INPUT_UNAVAILABLE', error: 'Input rejected',
     })));
-    await expect(apiRequest('/api/sessions/example/prompt')).rejects.toMatchObject({
+    await expect(apiRequest('/api/sessions')).rejects.toMatchObject({
       status: 422, code: 'PROTECTED_INPUT_UNAVAILABLE', message: 'Input rejected',
     });
   });
@@ -106,7 +106,7 @@ describe('apiRequest', () => {
   });
 
   it('sends requests to the configured backend port', async () => {
-    setBackendPort(9443);
+    setBackendAddress('http://localhost:9443');
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, { status: 'ok' }));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -151,7 +151,7 @@ describe('apiRequest', () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(404, { error: "Session 'x' not found for user 'u'" }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const promise = apiRequest('/api/sessions/x/prompt', { method: 'POST', body: { prompt: 'hi' } });
+    const promise = apiRequest('/api/sessions', { method: 'POST', body: { name: 'example' } });
     await expect(promise).rejects.toBeInstanceOf(ApiError);
     await expect(promise).rejects.toMatchObject({ status: 404, message: "Session 'x' not found for user 'u'" });
   });
@@ -164,7 +164,7 @@ describe('apiRequest', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(done => { resolve = done; })));
     const pending = apiRequest('/api/sessions');
     const rejected = expect(pending).rejects.toBeInstanceOf(ApiError);
-    setBackendPort(9443);
+    setBackendAddress('http://localhost:9443');
     setToken('new-token');
     resolve(jsonResponse(401, { message: 'Expired' }));
     await rejected;
@@ -196,7 +196,7 @@ describe('apiRequest', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('boom', { status: 502 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(apiRequest('/api/tasks')).rejects.toMatchObject({
+    await expect(apiRequest('/api/sessions')).rejects.toMatchObject({
       status: 502,
       message: 'Request failed (HTTP 502)',
     });
@@ -207,7 +207,7 @@ describe('apiRequest', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 503 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(apiRequest('/api/tasks')).rejects.toMatchObject({
+    await expect(apiRequest('/api/sessions')).rejects.toMatchObject({
       status: 503,
       message: 'localized failure 503',
     });
@@ -219,7 +219,7 @@ describe('apiRequest', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 500 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(apiRequest('/api/tasks')).rejects.toMatchObject({
+    await expect(apiRequest('/api/sessions')).rejects.toMatchObject({
       message: 'Request failed (HTTP 500)',
     });
   });

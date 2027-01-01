@@ -1,9 +1,18 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { VNodeChild } from 'vue';
+import { memoize, useSubscription, createScope, readScope } from './vue';
+import { shallowRef, defineComponent } from 'vue';
+
 import { ApiError, getToken, onUnauthorized, setToken } from '../api/client';
 import { login, logout, setup } from '../api/endpoints';
 import { useI18n } from '../i18n/I18nContext';
 import type { Translate } from '../i18n/I18nContext';
-import { backendApiUrl, getBackendPort, isValidBackendPort, setBackendPort } from '../config/backend';
+import {
+  BACKEND_ADDRESS_KEY,
+  backendApiUrl,
+  getBackendAddress,
+  normalizeBackendAddress,
+  setBackendAddress,
+} from '../config/backend';
 
 /**
  * AuthContext — boot flow and session-token lifecycle.
@@ -23,8 +32,9 @@ export type AuthState = 'loading' | 'setup' | 'signedOut' | 'signedIn';
 interface AuthContextValue {
   status: AuthState;
   connection: ConnectionState;
-  portInput: string;
-  changePort: (value: string) => void;
+  addressInput: string;
+  changeAddress: (value: string) => void;
+  userId: string | null;
   username: string | null;
   role: string | null;
   authError: string | null;
@@ -33,183 +43,256 @@ interface AuthContextValue {
   signOut: () => void;
 }
 
-const AuthContext = createContext<AuthContextValue | null>(null);
+const AuthContext = createScope<AuthContextValue | null>(null);
 
 const MIN_PASSWORD_LENGTH = 8;
 
-export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { t } = useI18n();
-  // Ref mirror so the boot/401 effects read the current locale without
-  // re-running on every language switch.
-  const tRef = useRef<Translate>(t);
-  tRef.current = t;
+export const AuthProvider = defineComponent(
+  (_: { children?: VNodeChild }, { slots }) => {
+    let translateLatest: Translate = useI18n().t;
+    const statusState = shallowRef<AuthState>('loading');
+    const userIdState = shallowRef<string | null>(null);
+    const usernameState = shallowRef<string | null>(null);
+    const roleState = shallowRef<string | null>(null);
+    const authErrorState = shallowRef<string | null>(null);
+    const addressInputState = shallowRef(String(getBackendAddress()));
+    const connectionState = shallowRef<ConnectionState>('checking');
+    let authEpoch = 0;
+    const observeStorage = useSubscription();
+    const checkConnection = useSubscription();
+    const handleUnauthorized = useSubscription();
+    const cacheValue = memoize();
 
-  const [status, setStatus] = useState<AuthState>('loading');
-  const [username, setUsername] = useState<string | null>(null);
-  const [role, setRole] = useState<string | null>(null);
-  const [authError, setAuthError] = useState<string | null>(null);
+    const changeAddress = (value: string): void => {
+      authEpoch += 1;
+      userIdState.value = null;
+      usernameState.value = null;
+      roleState.value = null;
+      authErrorState.value = null;
+      statusState.value = 'signedOut';
+      connectionState.value = 'checking';
+      addressInputState.value = value;
+    };
 
-  const [portInput, setPortInput] = useState(String(getBackendPort()));
-  const [connection, setConnection] = useState<ConnectionState>('checking');
-  const authEpoch = useRef(0);
-  const signedIn = status === 'signedIn';
-
-  const changePort = useCallback((value: string): void => {
-    authEpoch.current += 1;
-    setToken(null);
-    setUsername(null);
-    setRole(null);
-    setAuthError(null);
-    setStatus('signedOut');
-    setConnection(/^\d+$/.test(value) && isValidBackendPort(Number(value)) ? 'checking' : 'invalid');
-    setPortInput(value);
-  }, []);
-
-  useEffect(() => {
-    if (signedIn) return;
-    const port = Number(portInput);
-    if (!/^\d+$/.test(portInput) || !isValidBackendPort(port)) {
-      setConnection('invalid');
-      setStatus('signedOut');
-      return;
-    }
-    let cancelled = false;
-    let active: AbortController | null = null;
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const check = async (): Promise<void> => {
-      if (active !== null) return;
-      const controller = new AbortController();
-      active = controller;
-      const epoch = authEpoch.current;
-      timeout = setTimeout(() => controller.abort(), 900);
-      const url = new URL(backendApiUrl('/api/auth/status'));
-      url.port = String(port);
-      const token = port === getBackendPort() ? getToken() : null;
+    const signIn = async (user: string, password: string): Promise<boolean> => {
+      if (connectionState.value !== 'online') return false;
+      const epoch = ++authEpoch;
+      authErrorState.value = null;
       try {
-        const response = await fetch(url.toString(), {
-          signal: controller.signal,
-          cache: 'no-store',
-          headers: token === null ? {} : { 'X-Veto-Session-Token': token },
-        });
-        if (!response.ok) throw new Error('Backend unavailable');
-        const data = await response.json();
-        if (typeof data?.setupNeeded !== 'boolean' || typeof data?.authenticated !== 'boolean') {
-          throw new Error('Not a Veto backend');
-        }
-        if (cancelled || controller.signal.aborted || epoch !== authEpoch.current) return;
-        setBackendPort(port);
-        setConnection('online');
-        if (token !== null && data.authenticated) {
-          setUsername(data.username ?? data.currentUser ?? null);
-          setStatus('signedIn');
-        } else {
-          if (token !== null) setToken(null);
-          setStatus(data.setupNeeded ? 'setup' : 'signedOut');
-        }
-      } catch {
-        if (cancelled || epoch !== authEpoch.current) return;
-        setConnection('offline');
-        setStatus('signedOut');
-      } finally {
-        clearTimeout(timeout);
-        active = null;
+        const response = await login({ username: user, password });
+        if (epoch !== authEpoch) return false;
+        authEpoch += 1;
+        setToken(response.token);
+        userIdState.value = response.userId;
+        usernameState.value = response.username;
+        roleState.value = response.role;
+        statusState.value = 'signedIn';
+        return true;
+      } catch (error) {
+        if (epoch !== authEpoch) return false;
+        authErrorState.value =
+          error instanceof ApiError
+            ? error.message
+            : translateLatest('error.backendUnreachable', { address: getBackendAddress() });
+        return false;
       }
     };
-    void check();
-    const timer = setInterval(() => void check(), 1000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-      clearTimeout(timeout);
-      active?.abort();
+
+    const firstRunSetup = async (user: string, password: string): Promise<boolean> => {
+      if (connectionState.value !== 'online') return false;
+      const epoch = ++authEpoch;
+      authErrorState.value = null;
+      if (password.length < MIN_PASSWORD_LENGTH) {
+        authErrorState.value = translateLatest('error.passwordTooShort', { min: MIN_PASSWORD_LENGTH });
+        return false;
+      }
+      try {
+        const response = await setup({ username: user, password });
+        if (epoch !== authEpoch) return false;
+        authEpoch += 1;
+        setToken(response.token);
+        userIdState.value = response.userId;
+        usernameState.value = response.username;
+        roleState.value = response.role;
+        statusState.value = 'signedIn';
+        return true;
+      } catch (error) {
+        if (epoch !== authEpoch) return false;
+        authErrorState.value =
+          error instanceof ApiError
+            ? error.message
+            : translateLatest('error.backendUnreachable', { address: getBackendAddress() });
+        return false;
+      }
     };
-  }, [portInput, signedIn]);
 
-  useEffect(() => {
-    onUnauthorized(() => {
-      authEpoch.current += 1;
-      setUsername(null);
-      setRole(null);
-      setStatus('signedOut');
-      setAuthError(tRef.current('error.backendRestarted'));
-    });
-    return () => onUnauthorized(null);
-  }, []);
+    const signOut = (): void => {
+      authEpoch += 1;
+      void logout().catch(() => {
+        // Best-effort: the token may already be dead server-side.
+      });
+      setToken(null);
+      userIdState.value = null;
+      usernameState.value = null;
+      roleState.value = null;
+      authErrorState.value = null;
+      statusState.value = 'signedOut';
+    };
 
-  const signIn = useCallback(async (user: string, password: string): Promise<boolean> => {
-    if (connection !== 'online') return false;
-    const epoch = ++authEpoch.current;
-    setAuthError(null);
-    try {
-      const response = await login({ username: user, password });
-      if (epoch !== authEpoch.current) return false;
-      authEpoch.current += 1;
-      setToken(response.token);
-      setUsername(response.username);
-      setRole(response.role);
-      setStatus('signedIn');
-      return true;
-    } catch (error) {
-      if (epoch !== authEpoch.current) return false;
-      setAuthError(
-        error instanceof ApiError
-          ? error.message
-          : tRef.current('error.backendUnreachable', { port: getBackendPort() }),
+    return () => {
+      const children = slots.default?.();
+
+      const { t } = useI18n();
+      // Long-lived requests report errors in the currently selected language.
+      translateLatest = t;
+
+      const status = statusState.value;
+      const userId = userIdState.value;
+      const username = usernameState.value;
+      const role = roleState.value;
+      const authError = authErrorState.value;
+
+      const addressInput = addressInputState.value;
+      const connection = connectionState.value;
+
+      const signedIn = status === 'signedIn';
+
+      observeStorage(() => {
+        const changed = (event: StorageEvent): void => {
+          if (event.storageArea === localStorage && (event.key === BACKEND_ADDRESS_KEY || event.key === null)) {
+            changeAddress(getBackendAddress());
+          }
+        };
+        window.addEventListener('storage', changed);
+        return () => window.removeEventListener('storage', changed);
+      }, [changeAddress]);
+
+      checkConnection(() => {
+        if (signedIn) return;
+        let address: string;
+        try {
+          address = normalizeBackendAddress(addressInput);
+        } catch {
+          connectionState.value = 'invalid';
+          statusState.value = 'signedOut';
+          return;
+        }
+        let cancelled = false;
+        let active: AbortController | null = null;
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        const check = async (): Promise<void> => {
+          if (active !== null) return;
+          const controller = new AbortController();
+          active = controller;
+          const epoch = authEpoch;
+          timeout = setTimeout(() => controller.abort(), 5_000);
+          const url = new URL(backendApiUrl('/api/auth/status', address));
+          const token = getToken(address);
+          try {
+            const response = await fetch(url.toString(), {
+              signal: controller.signal,
+              redirect: 'error',
+              cache: 'no-store',
+              headers: token === null ? {} : { 'X-Veto-Session-Token': token },
+            });
+            if (cancelled || controller.signal.aborted || epoch !== authEpoch) return;
+            if (response.status === 401 && token !== null && token === getToken(address)) {
+              setToken(null, address);
+            }
+            if (!response.ok) throw new Error('Backend unavailable');
+            const data = await response.json();
+            if (typeof data?.setupNeeded !== 'boolean' || typeof data?.authenticated !== 'boolean') {
+              throw new Error('Not a Veto backend');
+            }
+            if (cancelled || controller.signal.aborted || epoch !== authEpoch) return;
+            setBackendAddress(address);
+            connectionState.value = 'online';
+            if (token !== null && data.authenticated) {
+              if (typeof data.userId !== 'string' || typeof data.username !== 'string') {
+                throw new Error('Invalid authenticated user');
+              }
+              userIdState.value = data.userId;
+              usernameState.value = data.username;
+              roleState.value = typeof data.role === 'string' ? data.role : null;
+              statusState.value = 'signedIn';
+            } else {
+              if (token !== null) setToken(null, address);
+              userIdState.value = null;
+              usernameState.value = null;
+              roleState.value = null;
+              statusState.value = data.setupNeeded ? 'setup' : 'signedOut';
+            }
+          } catch {
+            if (cancelled || epoch !== authEpoch) return;
+            userIdState.value = null;
+            usernameState.value = null;
+            roleState.value = null;
+            connectionState.value = 'offline';
+            statusState.value = 'signedOut';
+          } finally {
+            clearTimeout(timeout);
+            active = null;
+          }
+        };
+        void check();
+        const timer = setInterval(() => void check(), 1000);
+        return () => {
+          cancelled = true;
+          clearInterval(timer);
+          clearTimeout(timeout);
+          active?.abort();
+        };
+      }, [addressInput, signedIn]);
+
+      handleUnauthorized(() => {
+        onUnauthorized(() => {
+          authEpoch += 1;
+          userIdState.value = null;
+          usernameState.value = null;
+          roleState.value = null;
+          statusState.value = 'signedOut';
+          authErrorState.value = translateLatest('error.backendRestarted');
+        });
+        return () => onUnauthorized(null);
+      }, []);
+
+      const value = cacheValue<AuthContextValue>(
+        () => ({
+          status,
+          connection,
+          addressInput,
+          changeAddress,
+          userId,
+          username,
+          role,
+          authError,
+          signIn,
+          firstRunSetup,
+          signOut,
+        }),
+        [
+          status,
+          connection,
+          addressInput,
+          changeAddress,
+          userId,
+          username,
+          role,
+          authError,
+          signIn,
+          firstRunSetup,
+          signOut,
+        ],
       );
-      return false;
-    }
-  }, [connection]);
 
-  const firstRunSetup = useCallback(async (user: string, password: string): Promise<boolean> => {
-    if (connection !== 'online') return false;
-    const epoch = ++authEpoch.current;
-    setAuthError(null);
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      setAuthError(tRef.current('error.passwordTooShort', { min: MIN_PASSWORD_LENGTH }));
-      return false;
-    }
-    try {
-      const response = await setup({ username: user, password });
-      if (epoch !== authEpoch.current) return false;
-      authEpoch.current += 1;
-      setToken(response.token);
-      setUsername(response.username);
-      setRole(response.role);
-      setStatus('signedIn');
-      return true;
-    } catch (error) {
-      if (epoch !== authEpoch.current) return false;
-      setAuthError(
-        error instanceof ApiError
-          ? error.message
-          : tRef.current('error.backendUnreachable', { port: getBackendPort() }),
-      );
-      return false;
-    }
-  }, [connection]);
-
-  const signOut = useCallback((): void => {
-    authEpoch.current += 1;
-    void logout().catch(() => {
-      // Best-effort: the token may already be dead server-side.
-    });
-    setToken(null);
-    setUsername(null);
-    setRole(null);
-    setAuthError(null);
-    setStatus('signedOut');
-  }, []);
-
-  const value = useMemo<AuthContextValue>(
-    () => ({ status, connection, portInput, changePort, username, role, authError, signIn, firstRunSetup, signOut }),
-    [status, connection, portInput, changePort, username, role, authError, signIn, firstRunSetup, signOut],
-  );
-
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-};
+      return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+    };
+  },
+  { name: 'AuthProvider', inheritAttrs: false },
+);
 
 export function useAuth(): AuthContextValue {
-  const context = useContext(AuthContext);
+  const context = readScope(AuthContext);
   if (context === null) {
     throw new Error('useAuth must be used within AuthProvider');
   }

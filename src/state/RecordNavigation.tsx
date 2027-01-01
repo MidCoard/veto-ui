@@ -1,4 +1,4 @@
-import { createContext } from 'react';
+import { createScope } from './vue';
 
 /** Positions are UTF-16 offsets in the decoded source field, as returned by the checker. */
 export type RecordLocation = {
@@ -11,4 +11,4 @@ export type RecordLocation = {
   text: string;
 };
 
-export const RecordNavigation = createContext<((location: RecordLocation) => void) | null>(null);
+export const RecordNavigation = createScope<((location: RecordLocation) => void) | null>(null);

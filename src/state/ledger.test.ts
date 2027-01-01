@@ -14,34 +14,53 @@ import {
 } from './ledger';
 
 function turn(turnNumber: number, type: TurnType, payload: Record<string, unknown>): HistoryTurn {
-  return { turnNumber, type, payload, llmUsage: payload.llmUsage as HistoryTurn["llmUsage"], timestamp: '2026-08-10T10:00:00Z' };
+  return {
+    turnNumber,
+    type,
+    payload,
+    llmUsage: payload.llmUsage as HistoryTurn['llmUsage'],
+    timestamp: '2026-08-10T10:00:00Z',
+  };
 }
 
 describe('entriesFromHistory', () => {
   it('preserves provider reasoning that resembles JSON and reconciles its live copy', () => {
     const raw = '{"checks":["verify the result"]}';
-    const turns = [turn(2, 'ASSISTANT_THOUGHT', { response: raw, response_format: 'text', provider_reasoning: true })];
+    const turns = [
+      turn(2, 'ASSISTANT_THOUGHT', { response: raw, response_format: 'text', provider_reasoning: true }),
+    ];
     expect(entriesFromHistory(turns)[0]).toMatchObject({ kind: 'thought', text: raw, plainThought: true });
-    expect(reconcileLocal(turns, [liveEntry('thought', raw)])).toEqual([]);
+    expect(reconcileLocal(turns, [liveEntry('thought', raw, 2)])).toEqual([]);
   });
   it('links shared output only by explicit call ID and counts a retry once', () => {
     const turns = [
-      turn(1, 'USER_PROMPT', { content: 'input', llmUsage: [
-        { modelCallId: 'retry', inputTokens: 100, outputTokens: 5 },
-        { modelCallId: 'accepted', inputTokens: 120, outputTokens: 20 },
-      ] }),
+      turn(1, 'USER_PROMPT', {
+        content: 'input',
+        llmUsage: [
+          { modelCallId: 'retry', inputTokens: 100, outputTokens: 5 },
+          { modelCallId: 'accepted', inputTokens: 120, outputTokens: 20 },
+        ],
+      }),
       turn(2, 'ASSISTANT_THOUGHT', { response: 'thinking', model_call_id: 'accepted' }),
       turn(3, 'ASSISTANT_RESPONSE', { content: 'answer', model_call_id: 'accepted' }),
       turn(4, 'ASSISTANT_RESPONSE', { content: 'historical unlinked answer' }),
     ];
     const entries = entriesFromHistory(turns);
     expect(entries[1].responseUsage).toBeUndefined();
-    expect(entries[2].responseUsage).toEqual({ modelCallId: 'accepted', inputTokens: 120, outputTokens: 20, displayInputTokens: 20 });
+    expect(entries[2].responseUsage).toEqual({
+      modelCallId: 'accepted',
+      inputTokens: 120,
+      outputTokens: 20,
+      displayInputTokens: 20,
+    });
     expect(entries[3].responseUsage).toBeUndefined();
     expect(tokenUsageFromHistory(turns).total).toBe(245);
   });
   it('preserves GUIDE replay data without presenting the envelope as thought', () => {
-    const raw = JSON.stringify({ thought: null, guide: { actions: [{ id: 'read', type: 'tool', tool: 'web_fetch' }] } });
+    const raw = JSON.stringify({
+      thought: null,
+      guide: { actions: [{ id: 'read', type: 'tool', tool: 'web_fetch' }] },
+    });
     const entries = entriesFromHistory([turn(3, 'ASSISTANT_THOUGHT', { response: raw })]);
     expect(entries[0]).toMatchObject({ kind: 'thought', text: '', rawThought: raw });
   });
@@ -61,9 +80,17 @@ describe('entriesFromHistory', () => {
   });
 
   it('restores execution failures and reconciles either event/history arrival order by turn', () => {
-    const turns = [turn(1, 'USER_PROMPT', { content: 'First' }), turn(2, 'EXECUTION_ERROR', { content: 'Failed' }), turn(3, 'USER_PROMPT', { content: 'Next' })];
+    const turns = [
+      turn(1, 'USER_PROMPT', { content: 'First' }),
+      turn(2, 'EXECUTION_ERROR', { content: 'Failed' }),
+      turn(3, 'USER_PROMPT', { content: 'Next' }),
+    ];
     const live = errorEntry('Failed', 2);
-    expect(deriveEntries({ turns, local: [live] }).map(entry => entry.text)).toEqual(['First', 'Failed', 'Next']);
+    expect(deriveEntries({ turns, local: [live] }).map((entry) => entry.text)).toEqual([
+      'First',
+      'Failed',
+      'Next',
+    ]);
     expect(reconcileLocal(turns, [live])).toEqual([]);
     expect(deriveEntries({ turns, local: [] })[1]).toMatchObject({ id: 'h-2', kind: 'error', text: 'Failed' });
     expect(reconcileLocal(turns, [errorEntry('Failed', 4)])).toHaveLength(1);
@@ -75,11 +102,17 @@ describe('entriesFromHistory', () => {
       turns: [turn(2, 'USER_PROMPT', { content: 'first' }), turn(3, 'USER_PROMPT', { content: 'next' })],
       local: [failure],
     });
-    expect(entries.map(entry => entry.text)).toEqual(['first', 'Budget exceeded', 'next']);
+    expect(entries.map((entry) => entry.text)).toEqual(['first', 'Budget exceeded', 'next']);
   });
   it('refreshes fields on an existing record and rejects a stale usage response', () => {
     const before = [turn(1, 'USER_PROMPT', { content: 'hello', usedTokens: 2 })];
-    const after = [turn(1, 'USER_PROMPT', { content: 'hello', usedTokens: 2, llmUsage: [{ inputTokens: 100, outputTokens: 5 }] })];
+    const after = [
+      turn(1, 'USER_PROMPT', {
+        content: 'hello',
+        usedTokens: 2,
+        llmUsage: [{ inputTokens: 100, outputTokens: 5 }],
+      }),
+    ];
     expect(acceptsHistoryUpdate(before, after)).toBe(true);
     expect(acceptsHistoryUpdate(after, before)).toBe(false);
     expect(acceptsHistoryUpdate(after, after)).toBe(false);
@@ -92,13 +125,8 @@ describe('entriesFromHistory', () => {
       turn(4, 'TOOL_RESPONSE', { call_id: 'c1', content: 'file body', success: true }),
     ]);
 
-    expect(entries.map((entry) => entry.kind)).toEqual([
-      'user',
-      'message',
-      'tool_call',
-      'tool_result',
-    ]);
-    expect(entries.every(entry => entry.timestamp === '2026-08-10T10:00:00Z')).toBe(true);
+    expect(entries.map((entry) => entry.kind)).toEqual(['user', 'message', 'tool_call', 'tool_result']);
+    expect(entries.every((entry) => entry.timestamp === '2026-08-10T10:00:00Z')).toBe(true);
     expect(entries[0]).toMatchObject({ seq: 0, text: 'hello agent' });
     expect(entries[1]).toMatchObject({ seq: 2, text: 'hi human' });
     expect(entries[2]).toMatchObject({ seq: 3, toolName: 'read_file', args: { path: 'a.ts' } });
@@ -127,9 +155,7 @@ describe('entriesFromHistory', () => {
   });
 
   it('shows the raw string when the thought payload is not parseable JSON', () => {
-    const entries = entriesFromHistory([
-      turn(6, 'ASSISTANT_THOUGHT', { response: 'not json at all' }),
-    ]);
+    const entries = entriesFromHistory([turn(6, 'ASSISTANT_THOUGHT', { response: 'not json at all' })]);
     expect(entries[0]).toMatchObject({ kind: 'thought', text: 'not json at all' });
   });
 
@@ -172,40 +198,44 @@ describe('entriesFromHistory stable ids', () => {
     turn(4, 'TOOL_RESPONSE', { call_id: 'c1', content: 'ok', success: true }),
   ];
 
-  it('keys entries by turnNumber so rebuilds keep React keys (and UI state)', () => {
-    expect(entriesFromHistory(turns).map((entry) => entry.id)).toEqual([
-      'h-1',
-      'h-2',
-      'h-3',
-      'h-4',
-    ]);
+  it('keys entries by turnNumber so rebuilds keep Vue keys (and UI state)', () => {
+    expect(entriesFromHistory(turns).map((entry) => entry.id)).toEqual(['h-1', 'h-2', 'h-3', 'h-4']);
   });
 
   it('produces identical entries when rebuilt from a longer history', () => {
     const first = entriesFromHistory(turns);
-    const second = entriesFromHistory([
-      ...turns,
-      turn(5, 'ASSISTANT_RESPONSE', { content: 'more' }),
-    ]);
+    const second = entriesFromHistory([...turns, turn(5, 'ASSISTANT_RESPONSE', { content: 'more' })]);
     expect(second.slice(0, first.length)).toEqual(first);
   });
 });
 
 describe('liveEntry', () => {
-  it('carries seq -1 — no persisted turn, never a fake T label', () => {
-    expect(liveEntry('thought', 'thinking')).toMatchObject({
+  it('shares the persisted turn identity before REST arrives', () => {
+    expect(liveEntry('thought', 'thinking', 2)).toMatchObject({
+      id: 'h-2',
       kind: 'thought',
-      seq: -1,
+      seq: 2,
       live: true,
     });
   });
 });
 
 describe('reconcileLocal', () => {
-  it('matches diagnostic thoughts by original stream text, one-for-one', () => {
-    const locals = [liveEntry('thought', '```json'), liveEntry('thought', '```json'), liveEntry('thought', '{broken')];
-    expect(reconcileLocal([turn(1, 'ASSISTANT_THOUGHT', { response: '```json' })], locals).map(entry => entry.text)).toEqual(['```json', '{broken']);
-    expect(reconcileLocal([turn(2, 'ASSISTANT_THOUGHT', { response: JSON.stringify({ thought: '```json' }) })], locals).map(entry => entry.text)).toEqual(['```json', '{broken']);
+  it('matches thoughts by turn rather than their displayed text', () => {
+    const locals = [
+      liveEntry('thought', '```json', 1),
+      liveEntry('thought', '```json', 2),
+      liveEntry('thought', '{broken', 3),
+    ];
+    expect(
+      reconcileLocal([turn(1, 'ASSISTANT_THOUGHT', { response: '```json' })], locals).map((entry) => entry.seq),
+    ).toEqual([2, 3]);
+    expect(
+      reconcileLocal(
+        [turn(2, 'ASSISTANT_THOUGHT', { response: JSON.stringify({ thought: '```json' }) })],
+        locals,
+      ).map((entry) => entry.seq),
+    ).toEqual([1, 3]);
   });
   it('drops the local user entry once its USER_PROMPT turn persists', () => {
     const local = [userEntry('hello agent')];
@@ -214,9 +244,9 @@ describe('reconcileLocal', () => {
 
   it('drops live thought/message entries covered by history, keeping later live ones', () => {
     const local = [
-      liveEntry('thought', 'first thought'),
-      liveEntry('thought', 'second thought'),
-      liveEntry('message', 'partial reply'),
+      liveEntry('thought', 'first thought', 2),
+      liveEntry('thought', 'second thought', 3),
+      liveEntry('message', 'partial reply', 4),
     ];
     const remaining = reconcileLocal(
       [turn(2, 'ASSISTANT_THOUGHT', { response: JSON.stringify({ thought: 'first thought' }) })],
@@ -233,9 +263,10 @@ describe('reconcileLocal', () => {
 
   it('keeps error entries and unmatched locals', () => {
     const local = [userEntry('other prompt'), errorEntry('boom')];
-    expect(
-      reconcileLocal([turn(1, 'USER_PROMPT', { content: 'hello' })], local).map((e) => e.kind),
-    ).toEqual(['user', 'error']);
+    expect(reconcileLocal([turn(1, 'USER_PROMPT', { content: 'hello' })], local).map((e) => e.kind)).toEqual([
+      'user',
+      'error',
+    ]);
   });
 });
 
@@ -243,7 +274,7 @@ describe('deriveEntries', () => {
   it('appends local entries after the persisted ones', () => {
     const ledger = {
       turns: [turn(1, 'USER_PROMPT', { content: 'hi' })],
-      local: [liveEntry('thought', 'thinking')],
+      local: [liveEntry('thought', 'thinking', 2)],
     };
     expect(deriveEntries(ledger).map((entry) => entry.kind)).toEqual(['user', 'thought']);
   });
@@ -255,8 +286,11 @@ describe('deriveEntries', () => {
 
 describe('mergeVetoes', () => {
   const veto = (callId: string): PendingVeto => ({
+    seq: 42,
+    agentId: 'agent',
     callId,
     toolName: 'run_command',
+    scenario: 'EXEC_FIRST_TIME',
     args: {},
     options: ['ACCEPT_COMMAND', 'EXEC_DECLINE'],
   });
@@ -272,7 +306,14 @@ describe('mergeVetoes', () => {
     expect(merged.map((v) => v.callId)).toEqual(['c1', 'c3']);
   });
 
-  it('picks up updated fields from the fresh poll', () => {
+  it('replaces a reused call without disturbing another agent with the same call ID', () => {
+    const original = veto('shared');
+    const mate = { ...original, agentId: 'mate', seq: 43 };
+    const replacement = { ...original, seq: 44 };
+    expect(mergeVetoes([original, mate], [replacement, mate])).toEqual([mate, replacement]);
+  });
+
+  it('picks up updated fields from the fresh snapshot', () => {
     const updated = { ...veto('c1'), toolName: 'write_to_file' };
     expect(mergeVetoes([veto('c1')], [updated])[0].toolName).toBe('write_to_file');
   });
@@ -289,37 +330,60 @@ it('does not replay restored context as fresh tool execution', () => {
 });
 
 it('preserves the server timestamp on live entries', () => {
-  expect(liveEntry('message', 'hello', '2026-09-09T10:11:12Z').timestamp).toBe('2026-09-09T10:11:12Z');
+  expect(liveEntry('message', 'hello', 2, '2026-09-09T10:11:12Z').timestamp).toBe('2026-09-09T10:11:12Z');
 });
 
 describe('durable execution failures', () => {
   it('restores repeated execution failures in their original positions', () => {
-    const history = [turn(1, 'USER_PROMPT', { content: 'Build it' }),
+    const history = [
+      turn(1, 'USER_PROMPT', { content: 'Build it' }),
       turn(2, 'EXECUTION_ERROR', { content: 'Invalid model response' }),
       turn(3, 'USER_PROMPT', { content: 'Continue' }),
-      turn(4, 'EXECUTION_ERROR', { content: 'Invalid model response' })];
+      turn(4, 'EXECUTION_ERROR', { content: 'Invalid model response' }),
+    ];
     for (const input of [history, structuredClone(history)]) {
-      expect(entriesFromHistory(input).map(e => [e.id, e.kind, e.text])).toEqual([
-        ['h-1', 'user', 'Build it'], ['h-2', 'error', 'Invalid model response'],
-        ['h-3', 'user', 'Continue'], ['h-4', 'error', 'Invalid model response'],
+      expect(entriesFromHistory(input).map((e) => [e.id, e.kind, e.text])).toEqual([
+        ['h-1', 'user', 'Build it'],
+        ['h-2', 'error', 'Invalid model response'],
+        ['h-3', 'user', 'Continue'],
+        ['h-4', 'error', 'Invalid model response'],
       ]);
     }
   });
   it('preserves error codes on failed tool results', () => {
-    expect(entriesFromHistory([turn(8, 'TOOL_RESPONSE', { call_id: 'ask-2', content: 'Too long', success: false, errorCode: 'INVALID_QUESTIONS' })])[0])
-      .toMatchObject({ text: 'Too long', success: false, errorCode: 'INVALID_QUESTIONS' });
+    expect(
+      entriesFromHistory([
+        turn(8, 'TOOL_RESPONSE', {
+          call_id: 'ask-2',
+          content: 'Too long',
+          success: false,
+          errorCode: 'INVALID_QUESTIONS',
+        }),
+      ])[0],
+    ).toMatchObject({ text: 'Too long', success: false, errorCode: 'INVALID_QUESTIONS' });
   });
 });
 
 it('does not render recoverable parser errors as stopped runs', () => {
-  const turns = [turn(1, 'EXECUTION_ERROR', { content: 'Malformed JSON', recoverable: true }),
-    turn(2, 'EXECUTION_ERROR', { content: 'Permission denied' })];
+  const turns = [
+    turn(1, 'EXECUTION_ERROR', { content: 'Malformed JSON', recoverable: true }),
+    turn(2, 'EXECUTION_ERROR', { content: 'Permission denied' }),
+  ];
   expect(entriesFromHistory(turns)).toHaveLength(1);
   expect(entriesFromHistory(turns)[0].text).toBe('Permission denied');
 });
 
-it('retains stable plugin tool provenance on calls and paired results',()=>{
- const entries=entriesFromHistory([turn(1,'TOOL_CALL',{call_id:'stable',tool_name:'renamed',plugin_id:'plugin',tool_local_id:'read',args:{}}),turn(2,'TOOL_RESPONSE',{call_id:'stable',content:'done',success:true})]);
- expect(entries[0]).toMatchObject({pluginId:'plugin',localId:'read',toolName:'renamed'});
- expect(entries[1]).toMatchObject({pluginId:'plugin',localId:'read',toolName:'renamed'});
+it('retains stable plugin tool provenance on calls and paired results', () => {
+  const entries = entriesFromHistory([
+    turn(1, 'TOOL_CALL', {
+      call_id: 'stable',
+      tool_name: 'renamed',
+      plugin_id: 'plugin',
+      tool_local_id: 'read',
+      args: {},
+    }),
+    turn(2, 'TOOL_RESPONSE', { call_id: 'stable', content: 'done', success: true }),
+  ]);
+  expect(entries[0]).toMatchObject({ pluginId: 'plugin', localId: 'read', toolName: 'renamed' });
+  expect(entries[1]).toMatchObject({ pluginId: 'plugin', localId: 'read', toolName: 'renamed' });
 });

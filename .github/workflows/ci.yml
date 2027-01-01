@@ -9,18 +9,29 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: WebstormProjects/veto-ui
 
     steps:
-    - uses: actions/checkout@v4
+    - name: Check out frontend
+      uses: actions/checkout@v4
+      with:
+        path: WebstormProjects/veto-ui
+
+    - name: Check out shared backend API and plugin fixtures
+      uses: actions/checkout@v4
+      with:
+        repository: MidCoard/veto
+        path: IdeaProjects/veto
 
     - name: Set up Node.js
       uses: actions/setup-node@v4
       with:
         node-version: 20
-        cache: 'npm'
 
     - name: Install dependencies
-      run: npm ci
+      run: npm ci --ignore-scripts
 
     - name: Lint check
       run: npm run build # Vite build also runs tsc which checks types
@@ -28,8 +39,22 @@ jobs:
     - name: Run tests
       run: npm test
 
+    - name: Set up Bun for the terminal
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: 1.4.4
+
+    - name: Verify terminal
+      working-directory: WebstormProjects/veto-ui/terminal
+      run: |
+        bun install --frozen-lockfile
+        bun run format:check
+        bun run typecheck
+        bun test
+        bun run build
+
     - name: Upload Build Artifact
       uses: actions/upload-artifact@v4
       with:
         name: dist
-        path: dist/
+        path: WebstormProjects/veto-ui/dist/

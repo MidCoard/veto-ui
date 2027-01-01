@@ -13,12 +13,9 @@ import type {
   ModelTier,
   ModelTierProfile,
   PendingVeto,
-  PromptAck,
   SessionRecordsView,
   SessionEntity,
   SystemInfo,
-  TaskDetail,
-  TaskListResponse,
   TierBinding,
   VaultNote,
 } from './types';
@@ -51,8 +48,8 @@ export function createUser(
 
 // ---- Sessions ----
 
-export function listSessionAgents(name: string, signal?: AbortSignal): Promise<SessionAgent[]> {
-  return apiRequest(`/api/sessions/${encodeURIComponent(name)}/agents`, { signal });
+export function listSessionAgents(sessionId: string, signal?: AbortSignal): Promise<SessionAgent[]> {
+  return apiRequest(`/api/sessions/${encodeURIComponent(sessionId)}/agents`, { signal });
 }
 
 export function listSessions(): Promise<SessionEntity[]> {
@@ -63,18 +60,18 @@ export function createSession(request: CreateSessionRequest): Promise<SessionEnt
   return apiRequest<SessionEntity>('/api/sessions', { method: 'POST', body: request });
 }
 
-export function deleteSession(name: string): Promise<void> {
-  return apiRequest<void>(`/api/sessions/${encodeURIComponent(name)}`, { method: 'DELETE' });
+export function deleteSession(sessionId: string): Promise<void> {
+  return apiRequest<void>(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
 }
 
 /** Persisted turns for a session — used to rebuild the ledger on selection. */
-export function getSessionHistory(name: string, signal?: AbortSignal): Promise<HistoryTurn[]> {
-  return apiRequest<HistoryTurn[]>(`/api/sessions/${encodeURIComponent(name)}/history`, { signal });
+export function getSessionHistory(sessionId: string, signal?: AbortSignal): Promise<HistoryTurn[]> {
+  return apiRequest<HistoryTurn[]>(`/api/sessions/${encodeURIComponent(sessionId)}/history`, { signal });
 }
 
 /** Complete append-only trace with projection state for records superseded by rewind. */
-export function getSessionRecords(name: string, signal?: AbortSignal): Promise<SessionRecordsView> {
-  return apiRequest<SessionRecordsView>(`/api/sessions/${encodeURIComponent(name)}/records`, { signal });
+export function getSessionRecords(sessionId: string, signal?: AbortSignal): Promise<SessionRecordsView> {
+  return apiRequest<SessionRecordsView>(`/api/sessions/${encodeURIComponent(sessionId)}/records`, { signal });
 }
 
 // ---- System ----
@@ -87,49 +84,8 @@ export function getSystemInfo(): Promise<SystemInfo> {
 // ---- HITL vetoes ----
 
 /** Tool calls currently parked awaiting a human decision for this session. */
-export function listVetoes(name: string, signal?: AbortSignal): Promise<PendingVeto[]> {
-  return apiRequest<PendingVeto[]>(`/api/sessions/${encodeURIComponent(name)}/vetoes`, { signal });
-}
-
-/** Resolve a parked veto with one of its offered option names. */
-export function resolveVeto(name: string, callId: string, option: string): Promise<void> {
-  return apiRequest<void>(
-    `/api/sessions/${encodeURIComponent(name)}/vetoes/${encodeURIComponent(callId)}`,
-    { method: 'POST', body: { option } },
-  );
-}
-
-/**
- * The backend half of prompt cancel: every veto the session's agent is parked on
- * is declined (fail-safe refusal) so the agent unstucks. A running-but-not-parked
- * episode has no server-side interrupt — abort the in-flight request too.
- */
-export function cancelSession(name: string): Promise<{ status: string; declined: number }> {
-  return apiRequest(`/api/sessions/${encodeURIComponent(name)}/cancel`, { method: 'POST' });
-}
-
-// ---- Prompt ----
-
-export function sendAgentPrompt(sessionName: string, agentId: string, prompt: string): Promise<PromptAck> {
-  return apiRequest<PromptAck>(`/api/sessions/${encodeURIComponent(sessionName)}/agents/${encodeURIComponent(agentId)}/prompt`, {
-    method: 'POST', body: { prompt },
-  });
-}
-
-/**
- * Submit a prompt — the backend acks (202) as soon as the episode is enqueued. The run's
- * progress/outcome streams over the WS bus; EPISODE_DONE is the authoritative end signal.
- */
-export function sendPrompt(
-  sessionName: string,
-  prompt: string,
-  signal?: AbortSignal,
-): Promise<PromptAck> {
-  return apiRequest<PromptAck>(`/api/sessions/${encodeURIComponent(sessionName)}/prompt`, {
-    method: 'POST',
-    body: { prompt },
-    signal,
-  });
+export function listVetoes(sessionId: string, signal?: AbortSignal): Promise<PendingVeto[]> {
+  return apiRequest<PendingVeto[]>(`/api/sessions/${encodeURIComponent(sessionId)}/vetoes`, { signal });
 }
 
 // ---- Model tier profiles (/api/modeltiers) ----
@@ -165,15 +121,11 @@ export function getTierBindings(profile: string): Promise<TierBinding[]> {
  * wire strings ("0.7", "8192"); empty string clears baseUrl. 400 carries a
  * "field: reason" message.
  */
-export function putTierBinding(
-  profile: string,
-  tier: ModelTier,
-  fields: Record<string, string>,
-): Promise<void> {
-  return apiRequest<void>(
-    `/api/modeltiers/${encodeURIComponent(profile)}/bindings/${encodeURIComponent(tier)}`,
-    { method: 'PUT', body: fields },
-  );
+export function putTierBinding(profile: string, tier: ModelTier, fields: Record<string, string>): Promise<void> {
+  return apiRequest<void>(`/api/modeltiers/${encodeURIComponent(profile)}/bindings/${encodeURIComponent(tier)}`, {
+    method: 'PUT',
+    body: fields,
+  });
 }
 
 // ---- Vault notes (/api/vault/notes) ----
@@ -214,27 +166,25 @@ export function deletePattern(name: string): Promise<void> {
 
 // ---- Filesystem browser ----
 
-/** Omit `path` for the filesystem roots (drive letters on Windows). */
+/** Omit `path` for the available locations; use server-returned paths for navigation. */
 export function browseFs(path?: string): Promise<FsBrowseResponse> {
   const query = path !== undefined && path !== '' ? `?path=${encodeURIComponent(path)}` : '';
   return apiRequest<FsBrowseResponse>(`/api/fs/browse${query}`);
 }
 
 /** Creates one new directory under an existing parent; never replaces existing entries. */
-export function createFsDirectory(parent: string, name: string): Promise<{ path: string }> {
+export function createFsDirectory(parent: string, name: string): Promise<{ path: string; expandable: boolean }> {
   return apiRequest('/api/fs/directories', { method: 'POST', body: { parent, name } });
 }
 
-// ---- Tasks ----
-
-export function listTasks(): Promise<TaskListResponse> {
-  return apiRequest<TaskListResponse>('/api/tasks');
+export interface SessionOptions {
+  workspaceRequired: boolean;
+  workspaceRead: boolean;
+  workspaceWrite: boolean;
+  processExecution: boolean;
+  plugins: { id: string; name: string | null; toolCount: number }[];
 }
 
-export function getTask(id: string): Promise<TaskDetail> {
-  return apiRequest<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`);
-}
-
-export function cancelTask(id: string): Promise<{ status: string; id: string; newStatus: string }> {
-  return apiRequest(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export function getSessionOptions(signal?: AbortSignal) {
+  return apiRequest<SessionOptions>('/api/sessions/options', { signal });
 }
