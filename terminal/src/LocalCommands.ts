@@ -34,15 +34,6 @@ export function localQuery(
     (item) => text === item.value || text.startsWith(item.value + " "),
   );
   if (type === "hint") {
-    if (text.startsWith("/session resume "))
-      return {
-        type: "hint_result",
-        seq: 0,
-        hint: {
-          placeholder: "<UUID>",
-          description: "For a session name use /session activate <name>.",
-        },
-      };
     return command
       ? {
           type: "hint_result",
@@ -80,4 +71,20 @@ export function localQuery(
   return command
     ? { type: "complete_result", seq: 0, candidates: [] }
     : undefined;
+}
+
+/** Session labels are display values. Only canonical UUIDs can target a session. */
+export function parseSessionId(value: string): string | undefined {
+  const id = value.trim().toLowerCase();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+    id,
+  )
+    ? id
+    : undefined;
+}
+
+export function activateSessionCommand(sessionId: string): string {
+  const id = parseSessionId(sessionId);
+  if (!id) throw new Error("Enter a session ID from /session list.");
+  return "/session activate " + id;
 }

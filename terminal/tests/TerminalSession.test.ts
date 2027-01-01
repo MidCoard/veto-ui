@@ -1,3 +1,4 @@
+import { activateSessionCommand } from "../src/LocalCommands";
 import { expect, test } from "bun:test";
 import type { ServerFrame } from "../../src/protocol";
 import { fixture, scope, approval } from "./fixtures";
@@ -179,4 +180,34 @@ test("success notices are informational and one request failure is displayed onc
       .getSnapshot()
       .messages.filter((message) => message.kind === "error"),
   ).toHaveLength(2);
+});
+
+test("session activation rejects display names and sends only the selected UUID", async () => {
+  const { session, sent } = fixture();
+  const firstId = "00000000-0000-4000-8000-000000000001";
+  const selectedId = "00000000-0000-4000-8000-000000000002";
+  const selection = session.input("Session ID (Tab to choose):", {
+    completionPrefix: "/session activate ",
+    validate: activateSessionCommand,
+  });
+  const prompt = session.getSnapshot().interaction;
+  expect(await session.submit("shared name", prompt)).toBe(false);
+  expect(session.getSnapshot().inputError).toBe(
+    "Enter a session ID from /session list.",
+  );
+  expect(sent).toEqual([]);
+  expect(await session.submit(selectedId, prompt)).toBe(true);
+  const id = await selection;
+  if (id === undefined) throw new Error("Expected a session selection");
+  expect(await session.submit(activateSessionCommand(id))).toBe(true);
+  expect(sent).toEqual([
+    {
+      type: "request",
+      seq: 2,
+      sessionId: null,
+      agentId: null,
+      raw: activateSessionCommand(selectedId),
+    },
+  ]);
+  expect(activateSessionCommand(firstId)).not.toBe(activateSessionCommand(id));
 });

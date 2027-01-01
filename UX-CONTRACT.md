@@ -97,9 +97,17 @@ user text. No HTTP prompt, compaction or bulk-approval mutation fallback remains
 
 Execution snapshots own busy state, including remote and reconnected work.
 Acceptance does not create a second execution state or revive completed work.
-The existing Cancel action declines pending approvals for the selected session
-and waits for correlated Done/Error; it does not silently become execution
-cancellation. Approval choices retain their exact server-provided identity.
+Decline approvals targets the selected session and waits for correlated Done/Error.
+Success appears as a status in the ledger. An unconfirmed refusal remains an alert.
+Approval cards use the agent ID, call ID and server sequence within the selected
+session. A replacement request starts with fresh controls. A policy block shows the
+decline-only hold. Superseded reads cannot replace newer live cards.
+
+Credential import cards display safe source positions and the offered temporary,
+permanent and reject choices in either conversation view. A temporary save applies
+to this session. A permanent save allows reuse in other sessions. Rejecting keeps the
+value masked without saving it. Saving grants no plaintext access to the model.
+Live and recovered prompts use the same options and omit secret values.
 REST remains the source for history and resource snapshots, refreshed by Actions,
 completion and reconnect. Protocol baseline is 5. Existing layout, locale owners,
 tokens, IME handling and offline affordances remain canonical.

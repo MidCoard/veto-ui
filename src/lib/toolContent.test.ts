@@ -323,9 +323,12 @@ describe('toolSummary', () => {
 
   it('summarizes group tools', () => {
     expect(toolSummary('create_group', { task: 'Fix the auth bug' })).toBe('Fix the auth bug');
-    expect(toolSummary('create_node', { nodeId: 'node-1', description: 'patch it' })).toBe(
-      'node-1 — patch it',
+    expect(toolSummary('create_task', { taskId: 'task-1', description: 'patch it' })).toBe(
+      'task-1 — patch it',
     );
+    expect(toolSummary('create_mate', { name: 'Alice', responsibility: 'Review' })).toBe('Alice — Review');
+    expect(toolSummary('cancel_group_task', { taskId: 'task-1' })).toBe('task-1');
+    expect(toolSummary('remove_mate', { mateId: 'mate-1' })).toBe('mate-1');
     expect(toolSummary('remove_node', { nodeId: 'node-2' })).toBe('node-2');
     expect(
       toolSummary('post_message', { type: 'STATUS', receiver: 'LEADER', payload: 're-planned' }),

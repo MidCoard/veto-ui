@@ -1,5 +1,5 @@
 /**
- * UI language state, free of React so non-component modules (e.g. the API
+ * UI language state, free of Vue so non-component modules (e.g. the API
  * client) can read it without pulling in the i18n context.
  *
  * The source of truth is localStorage ('veto.lang'); the default follows

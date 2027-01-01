@@ -54,16 +54,26 @@ test("persisted credentials and session selections remain isolated by origin and
     const synthetic = "synthetic-test-token-no-account-access";
     const profile = new BackendProfiles(directory);
     await profile.saveToken(first, synthetic);
-    await profile.saveSession(first, "/work", "account-a", "session-a");
-    await profile.saveSession(first, "/work", "account-b", "session-b");
+    await profile.saveSession(
+      first,
+      "/work",
+      "account-a",
+      "00000000-0000-4000-8000-000000000001",
+    );
+    await profile.saveSession(
+      first,
+      "/work",
+      "account-b",
+      "00000000-0000-4000-8000-000000000002",
+    );
     const reopened = new BackendProfiles(directory);
     expect(await reopened.token(first)).toBe(synthetic);
     expect(await reopened.token(second)).toBeUndefined();
     expect(await reopened.session(first, "/work", "account-a")).toBe(
-      "session-a",
+      "00000000-0000-4000-8000-000000000001",
     );
     expect(await reopened.session(first, "/work", "account-b")).toBe(
-      "session-b",
+      "00000000-0000-4000-8000-000000000002",
     );
     expect(
       await reopened.session(second, "/work", "account-a"),
@@ -71,7 +81,7 @@ test("persisted credentials and session selections remain isolated by origin and
     await reopened.saveSession(first, "/work", "account-a");
     expect(await reopened.session(first, "/work", "account-a")).toBeUndefined();
     expect(await reopened.session(first, "/work", "account-b")).toBe(
-      "session-b",
+      "00000000-0000-4000-8000-000000000002",
     );
     if (process.platform === "win32") {
       for (const file of await readdir(directory))

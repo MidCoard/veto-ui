@@ -18,7 +18,11 @@ import { backendApiUrl, getBackendAddress, normalizeBackendAddress } from '../co
 export class ApiError extends Error {
   readonly status: number;
 
-  constructor(status: number, message: string, readonly code?: string) {
+  constructor(
+    status: number,
+    message: string,
+    readonly code?: string,
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
@@ -48,15 +52,14 @@ export function onUnauthorized(handler: (() => void) | null): void {
 
 type HttpErrorLocalizer = (status: number) => string;
 
-const defaultHttpErrorLocalizer: HttpErrorLocalizer = (status) =>
-  `Request failed (HTTP ${status})`;
+const defaultHttpErrorLocalizer: HttpErrorLocalizer = (status) => `Request failed (HTTP ${status})`;
 
 let httpErrorLocalizer: HttpErrorLocalizer = defaultHttpErrorLocalizer;
 
 /**
  * Override the transport-level fallback message for non-2xx responses with an
  * empty/unrecognized body. The i18n layer registers a localized one at
- * startup; pass null to restore the default. Keeps this module React-free.
+ * startup; pass null to restore the default. Keeps this module independent of Vue.
  */
 export function setHttpErrorLocalizer(localizer: HttpErrorLocalizer | null): void {
   httpErrorLocalizer = localizer ?? defaultHttpErrorLocalizer;
@@ -144,7 +147,10 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     }
 
     if (!response.ok) {
-      const code = parsed !== null && typeof parsed === 'object' && 'code' in parsed && typeof parsed.code === 'string' ? parsed.code : undefined;
+      const code =
+        parsed !== null && typeof parsed === 'object' && 'code' in parsed && typeof parsed.code === 'string'
+          ? parsed.code
+          : undefined;
       throw new ApiError(response.status, errorMessageFromBody(parsed, httpErrorLocalizer(response.status)), code);
     }
 

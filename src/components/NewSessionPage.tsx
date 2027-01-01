@@ -1,267 +1,307 @@
+import { FAlert, FButton, FCard, FCheckbox, FInput, FSelect, FTag } from '@focess/ui';
 import BusyIndicator from './BusyIndicator';
-import React, { useEffect, useMemo, useState } from 'react';
+import { defineComponent, onBeforeUnmount, onMounted, shallowRef } from 'vue';
 import { ApiError } from '../api/client';
 import { getBackendAddress } from '../config/backend';
-import { listPatterns } from '../api/endpoints';
+import { getSessionOptions, listPatterns, type SessionOptions } from '../api/endpoints';
 import type { AgentPatternEntity, SystemInfo } from '../api/types';
 import { useI18n, type Translate } from '../i18n/I18nContext';
 import { loadSystemInfo } from '../lib/systemInfo';
 import { appendRoot, recentWorkspaces, removeRoot, splitRoots } from '../lib/workspaces';
 import { useSessions } from '../state/SessionContext';
-import { listPlugins, type InstalledPlugin } from '../api/plugins';
 import WorkspacePicker from './WorkspacePicker';
 
 function errorText(error: unknown, t: Translate): string {
-  return error instanceof ApiError ? error.message : t('error.backendUnreachable', { address: getBackendAddress() });
+  return error instanceof ApiError
+    ? error.message
+    : t('error.backendUnreachable', { address: getBackendAddress() });
 }
 
-export default function NewSessionPage({ onCreated, onCancel }: {
-  onCreated: () => void;
-  onCancel: () => void;
-}) {
-  const { sessions, create } = useSessions();
-  const { t } = useI18n();
-  const [plugins, setPlugins] = useState<InstalledPlugin[] | null>(null);
-  const [pluginIds, setPluginIds] = useState<string[]>([]);
-  const [patterns, setPatterns] = useState<AgentPatternEntity[] | null>(null);
-  const [pattern, setPattern] = useState('');
-  const [name, setName] = useState('');
-  const [roots, setRoots] = useState('');
-  const [additionalToolResultInfo, setAdditionalToolResultInfo] = useState(false);
-  const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+export default defineComponent(
+  (props: { onCreated: () => void; onCancel: () => void }) => {
+    const options = shallowRef<SessionOptions | null>(null);
+    const pluginIds = shallowRef<string[]>([]);
+    const patterns = shallowRef<AgentPatternEntity[] | null>(null);
+    const pattern = shallowRef('');
+    const name = shallowRef('');
+    const roots = shallowRef('');
+    const detailed = shallowRef(false);
+    const systemInfo = shallowRef<SystemInfo | null>(null);
+    const error = shallowRef<unknown>(null);
+    const submitting = shallowRef(false);
+    const browseOpen = shallowRef(false);
+    const lifetime = new AbortController();
 
-  const [browseOpen, setBrowseOpen] = useState(false);
-  const recentRoots = useMemo(() => recentWorkspaces(sessions), [sessions]);
-
-  useEffect(() => {
-    let active = true;
-    void loadSystemInfo().then((info) => { if (active) setSystemInfo(info); }).catch(() => undefined);
-    void listPlugins().then(list => {
-      if (active) { setPlugins(list); setPluginIds(list.filter(p => p.active).map(p => p.id)); }
-    }).catch(error => { if (active) setFormError(errorText(error, t)); });
-    void listPatterns().then((list) => {
-      if (!active) return;
-      setPatterns(list);
-      setPattern(list[0]?.name ?? '');
-    }).catch((error) => { if (active) setFormError(errorText(error, t)); });
-    return () => { active = false; };
-  }, [t]);
-
-  /** Append a picked root to the roots input (comma-joined, deduplicated). */
-  const addRoot = (root: string): void => {
-    setRoots((current) => appendRoot(current, root));
-  };
-
-  const dropRoot = (root: string): void => {
-    setRoots((current) => removeRoot(current, root));
-  };
-
-  const rootChips = splitRoots(roots);
-
-  const handleCreate = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault();
-    if (submitting || pattern === '' || plugins === null) return;
-    setSubmitting(true);
-    setFormError(null);
-    try {
-      await create(
-        pattern,
-        name.trim() === '' ? undefined : name.trim(),
-        rootChips,
-        additionalToolResultInfo ? 'DETAILED' : 'BASIC',
-        pluginIds,
-      );
-      onCreated();
-      setName('');
-      setRoots('');
-      setAdditionalToolResultInfo(false);
-    } catch (error) {
-      setFormError(errorText(error, t));
-    } finally {
-      setSubmitting(false);
+    async function load() {
+      error.value = null;
+      try {
+        const [available, list] = await Promise.all([getSessionOptions(lifetime.signal), listPatterns()]);
+        if (lifetime.signal.aborted) return;
+        options.value = available;
+        pluginIds.value = available.plugins.map((plugin) => plugin.id);
+        patterns.value = list;
+        pattern.value = list[0]?.name ?? '';
+        if (available.workspaceRequired) {
+          void loadSystemInfo()
+            .then((info) => {
+              systemInfo.value = info;
+            })
+            .catch(() => undefined);
+        }
+      } catch (reason) {
+        if (!lifetime.signal.aborted) error.value = reason;
+      }
     }
-  };
 
-  return (
-    <section className="min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
-      <div className="mx-auto w-full max-w-2xl">
-        <form
-          noValidate
-          onSubmit={(event) => void handleCreate(event)}
-          aria-label={t('rail.newSession')}
-          className="space-y-5 rounded-xl border border-rule bg-panel p-5"
-        >
-          <header className="border-b border-rule pb-4">
-            <h1 className="font-display text-lg font-semibold text-paper">{t('rail.newSession')}</h1>
-            <p className="mt-1 text-xs text-dim">{t('rail.newSessionDescription')}</p>
-          </header>
-          <div className="grid gap-5 min-[1400px]:grid-cols-2">
-            <div className="space-y-1">
-              <label htmlFor="session-pattern" className="block text-xs text-dim">
-                {t('rail.pattern')}
-              </label>
-              <select
-                id="session-pattern"
-                value={pattern}
-                onChange={(event) => setPattern(event.target.value)}
-                className="ui-control w-full bg-raised border border-rule rounded-md px-3 py-2.5 text-sm text-paper focus:outline-none focus:border-dim"
-              >
-                {patterns === null ? (
-                  <option value="">{t('rail.loadingPatterns')}</option>
-                ) : patterns.length === 0 ? (
-                  <option value="">{t('rail.noPatterns')}</option>
-                ) : (
-                  patterns.map((candidate) => (
-                    <option key={candidate.id} value={candidate.name}>
-                      {candidate.name} ({candidate.tier})
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
+    onMounted(load);
+    onBeforeUnmount(() => lifetime.abort());
+    const addRoot = (root: string) => {
+      roots.value = appendRoot(roots.value, root);
+    };
+    const dropRoot = (root: string) => {
+      roots.value = removeRoot(roots.value, root);
+    };
 
-            <div className="space-y-1">
-              <label htmlFor="session-name" className="block text-xs text-dim">
-                {t('rail.name')} <span className="text-dim/70">{t('rail.optional')}</span>
-              </label>
-              <input
-                id="session-name"
-                type="text"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder={t('rail.namePlaceholder')}
-                className="ui-control w-full bg-raised border border-rule rounded-md px-3 py-2.5 text-sm text-paper placeholder-dim/60 focus:outline-none focus:border-dim"
-              />
-            </div>
-          </div>
+    return () => {
+      const { sessions, create } = useSessions();
+      const { t } = useI18n();
+      const available = options.value;
+      const recentRoots = available?.workspaceRequired ? recentWorkspaces(sessions) : [];
+      const rootChips = available?.workspaceRequired ? splitRoots(roots.value) : [];
+      const ready = available && pattern.value && (!available.workspaceRequired || rootChips.length > 0);
+      const handleCreate = async (event: Event) => {
+        event.preventDefault();
+        if (submitting.value || !ready) return;
+        submitting.value = true;
+        error.value = null;
+        try {
+          await create(
+            pattern.value,
+            name.value.trim() || undefined,
+            rootChips,
+            detailed.value ? 'DETAILED' : 'BASIC',
+            pluginIds.value,
+          );
+          if (!lifetime.signal.aborted) props.onCreated();
+        } catch (reason) {
+          error.value = reason;
+        } finally {
+          submitting.value = false;
+        }
+      };
 
-          <div className="space-y-1">
-            <label htmlFor="session-roots" className="block text-xs text-dim">
-              {t('rail.workspaceRoots')}
-            </label>
-            <div className="flex items-stretch gap-2">
-            <input
-              id="session-roots"
-              type="text"
-              value={roots}
-              onChange={(event) => setRoots(event.target.value)}
-              placeholder={systemInfo?.pathExample ?? ''}
-              className="ui-control min-w-0 flex-1 bg-raised border border-rule rounded-md px-3 py-2.5 text-sm font-mono text-paper placeholder-dim/60 focus:outline-none focus:border-dim"
-            />
-            <button
-              type="button"
-              onClick={() => setBrowseOpen(true)}
-              className="ui-button shrink-0 whitespace-nowrap text-xs text-dim hover:text-paper hover:bg-raised border border-rule rounded-md px-3 py-2.5"
+      return (
+        <section class="min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
+          <FCard class="session-sheet mx-auto w-full max-w-2xl">
+            <form
+              novalidate
+              onSubmit={(event) => void handleCreate(event)}
+              aria-label={t('rail.newSession')}
+              class="space-y-5"
             >
-              {t('rail.browse')}
-            </button>
-            </div>
-            {rootChips.length > 0 && (
-              <div className="flex flex-wrap gap-1 pt-0.5">
-                {rootChips.map((root) => (
-                  <span
-                    key={root}
-                    title={root}
-                    className="inline-flex max-w-full items-center gap-1 font-mono text-[11px] text-dim border border-rule rounded px-1.5 py-0.5"
-                  >
-                    <span className="truncate">{root}</span>
-                    <button
-                      type="button"
-                      aria-label={t('rail.removeWorkspaceRoot', { root })}
-                      onClick={() => dropRoot(root)}
-                      className="ui-button shrink-0 leading-none text-dim/70 hover:text-verdict"
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-            {recentRoots.length > 0 && (
-              <div className="space-y-1 pt-0.5">
-                <span className="block text-[10px] uppercase tracking-wider text-dim/70">
-                  {t('rail.recentWorkspaces')}
-                </span>
-                <div className="flex flex-wrap gap-1">
-                  {recentRoots.map((root) => (
-                    <button
-                      key={root}
-                      type="button"
-                      title={root}
-                      onClick={() => addRoot(root)}
-                      className="ui-button max-w-full font-mono text-[11px] text-dim hover:text-paper hover:bg-raised border border-rule rounded px-1.5 py-0.5 truncate"
-                    >
-                      {root}
-                    </button>
-                  ))}
+              <header class="border-b border-rule pb-4">
+                <h1 class="font-display text-lg font-semibold text-paper">{t('rail.newSession')}</h1>
+                <p class="mt-1 text-xs text-dim">
+                  {t(available?.workspaceRequired ? 'rail.newSessionDescription' : 'rail.chatDescription')}
+                </p>
+                {available?.workspaceRead && !available.workspaceWrite && (
+                  <p class="mt-2 text-xs text-dim">{t('rail.readOnlyWorkspace')}</p>
+                )}
+                {available && !available.processExecution && (
+                  <p class="mt-2 text-xs text-accent">{t('rail.noShell')}</p>
+                )}
+              </header>
+              <div class="session-fields grid gap-4">
+                <div class="space-y-1">
+                  <FSelect
+                    id="session-pattern"
+                    label={t('rail.pattern')}
+                    modelValue={pattern.value}
+                    placeholder={t(
+                      patterns.value !== null
+                        ? 'rail.noPatterns'
+                        : error.value !== null
+                          ? 'rail.patternsUnavailable'
+                          : 'rail.loadingPatterns',
+                    )}
+                    options={(patterns.value ?? []).map((candidate) => ({
+                      value: candidate.name,
+                      label: candidate.name + ' (' + candidate.tier + ')',
+                    }))}
+                    onUpdate:modelValue={(next: string) => {
+                      pattern.value = next;
+                    }}
+                  />
+                </div>
+
+                <div class="space-y-1">
+                  <label for="session-name" class="block text-xs text-dim">
+                    {t('rail.name')} <span class="text-dim/70">{t('rail.optional')}</span>
+                  </label>
+                  <FInput
+                    id="session-name"
+                    modelValue={name.value}
+                    onUpdate:modelValue={(value) => {
+                      name.value = value;
+                    }}
+                    placeholder={t('rail.namePlaceholder')}
+                  />
                 </div>
               </div>
-            )}
-            {browseOpen && (
-              <WorkspacePicker onSelect={addRoot} onClose={() => setBrowseOpen(false)} />
-            )}
-          </div>
 
-          <div>
-            <label className="flex cursor-pointer items-start gap-2 rounded-md border border-rule bg-ink/30 px-3 py-2">
-              <input
-                type="checkbox"
-                checked={additionalToolResultInfo}
-                onChange={(event) => setAdditionalToolResultInfo(event.target.checked)}
-                className="ui-choice mt-0.5 h-4 w-4 accent-accent"
-              />
-              <span className="min-w-0">
-                <span className="block text-xs text-paper">{t('rail.additionalToolResultInfo')}</span>
-                <span className="mt-0.5 block text-[11px] leading-4 text-dim">
-                  {t('rail.additionalToolResultInfoDescription')}
-                </span>
-              </span>
-            </label>
+              {available?.workspaceRequired && (
+                <div class="space-y-1">
+                  <label for="session-roots" class="block text-xs text-dim">
+                    {t('rail.workspaceRoots')}
+                  </label>
+                  <div class="session-workspace flex items-end gap-2">
+                    <div class="min-w-0 flex-1">
+                      <FInput
+                        id="session-roots"
+                        type="text"
+                        modelValue={roots.value}
+                        onUpdate:modelValue={(next: string) => {
+                          roots.value = next;
+                        }}
+                        placeholder={systemInfo.value?.pathExample ?? ''}
+                      />
+                    </div>
+                    {available.workspaceRead && (
+                      <FButton
+                        variant="secondary"
+                        size="md"
+                        onClick={() => {
+                          browseOpen.value = true;
+                        }}
+                        class="shrink-0 whitespace-nowrap text-xs text-dim hover:text-paper hover:bg-raised border border-rule rounded-md px-3 py-2.5"
+                      >
+                        {t('rail.browse')}
+                      </FButton>
+                    )}
+                  </div>
+                  {rootChips.length > 0 && (
+                    <div class="flex flex-wrap gap-1 pt-0.5">
+                      {rootChips.map((root) => (
+                        <span
+                          key={root}
+                          title={root}
+                          class="inline-flex max-w-full items-center gap-1 font-mono text-[11px] text-dim border border-rule rounded px-1.5 py-0.5"
+                        >
+                          <span class="truncate">{root}</span>
+                          <FButton
+                            variant="ghost"
+                            size="sm"
+                            aria-label={t('rail.removeWorkspaceRoot', { root })}
+                            onClick={() => dropRoot(root)}
+                            class="shrink-0 leading-none text-dim/70 hover:text-verdict"
+                          >
+                            ×
+                          </FButton>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {recentRoots.length > 0 && (
+                    <div class="space-y-1 pt-0.5">
+                      <span class="block text-[10px] uppercase tracking-wider text-dim/70">
+                        {t('rail.recentWorkspaces')}
+                      </span>
+                      <div class="flex flex-wrap gap-1">
+                        {recentRoots.map((root) => (
+                          <FButton
+                            variant="secondary"
+                            size="sm"
+                            key={root}
+                            title={root}
+                            onClick={() => addRoot(root)}
+                            class="recent-root max-w-full"
+                          >
+                            <span class="truncate">{root}</span>
+                          </FButton>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {browseOpen.value && (
+                    <WorkspacePicker
+                      onSelect={addRoot}
+                      onClose={() => {
+                        browseOpen.value = false;
+                      }}
+                    />
+                  )}
+                </div>
+              )}
 
-          </div>
+              <div>
+                <FCheckbox
+                  label={t('rail.additionalToolResultInfo')}
+                  description={t('rail.additionalToolResultInfoDescription')}
+                  modelValue={detailed.value}
+                  onUpdate:modelValue={(next) => {
+                    detailed.value = next;
+                  }}
+                />
+              </div>
 
-          <fieldset disabled={submitting} className="space-y-2">
-            <legend className="mb-2 text-xs text-dim">{t('pluginManagement.sessionSelection')}</legend>
-            {plugins === null ? <BusyIndicator label={t('pluginManagement.loading')} /> : plugins.map(plugin => (
-              <label key={plugin.id} className="flex items-start gap-2 rounded-md border border-rule px-3 py-2">
-                <input type="checkbox" className="ui-choice mt-0.5 h-4 w-4 accent-accent"
-                  disabled={!plugin.active} checked={pluginIds.includes(plugin.id)}
-                  onChange={event => setPluginIds(current => event.target.checked ? [...current, plugin.id] : current.filter(id => id !== plugin.id))} />
-                <span className="min-w-0 text-xs text-paper"><span className="block font-medium">{plugin.name || plugin.id}</span>
-                  <span className="block break-all text-dim">{plugin.id} · v{plugin.version} · {t('plugins.tools', { count: plugin.tools.length })}</span>
-                  {!plugin.active && <span className="ml-2 text-verdict">{t('pluginManagement.failed')}</span>}
-                </span>
-              </label>
-            ))}
-          </fieldset>
-
-          {formError !== null && (
-            <p role="alert" className="text-xs text-verdict border border-verdict/40 rounded-md px-2 py-1.5">
-              {formError}
-            </p>
-          )}
-
-          <div className="flex gap-3 border-t border-rule pt-6">
-            <button
-              type="submit"
-              disabled={submitting || pattern === '' || plugins === null}
-              className="ui-button flex-1 bg-accent text-onaccent text-sm font-medium rounded-lg px-4 py-2.5 hover:bg-accent/85 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {submitting ? <BusyIndicator label={t('rail.creating')} /> : t('rail.create')}
-            </button>
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={onCancel}
-              className="ui-button flex-1 text-sm text-dim hover:text-paper hover:bg-raised border border-rule rounded-md px-3 py-1.5"
-            >
-              {t('rail.cancel')}
-            </button>
-          </div>
-        </form>
-      </div>
-    </section>
-  );
-}
+              {((!available && error.value == null) || (available && available.plugins.length > 0)) && (
+                <fieldset disabled={submitting.value} class="space-y-2">
+                  <legend class="mb-2 text-xs text-dim">{t('pluginManagement.sessionSelection')}</legend>
+                  {!available ? (
+                    <BusyIndicator label={t('pluginManagement.loading')} />
+                  ) : (
+                    available.plugins.map((plugin) => (
+                      <div key={plugin.id} class="session-plugin">
+                        <FCheckbox
+                          label={plugin.name || plugin.id}
+                          modelValue={pluginIds.value.includes(plugin.id)}
+                          onUpdate:modelValue={(checked) => {
+                            pluginIds.value = checked
+                              ? [...pluginIds.value, plugin.id]
+                              : pluginIds.value.filter((id) => id !== plugin.id);
+                          }}
+                          v-slots={{
+                            description: () => (
+                              <span class="flex flex-wrap items-center gap-2 text-xs text-dim">
+                                <span class="break-all">{plugin.id}</span>
+                                <FTag color="muted">{t('plugins.tools', { count: plugin.toolCount })}</FTag>
+                              </span>
+                            ),
+                          }}
+                        />
+                      </div>
+                    ))
+                  )}
+                </fieldset>
+              )}
+              {error.value != null && (
+                <FAlert tone="danger">
+                  {errorText(error.value, t)}
+                  {!available && (
+                    <FButton variant="ghost" size="sm" class="ml-2 underline" onClick={load}>
+                      {t('pluginFrontend.retry')}
+                    </FButton>
+                  )}
+                </FAlert>
+              )}
+              <div class="flex gap-3 border-t border-rule pt-5">
+                <FButton
+                  variant="primary"
+                  type="submit"
+                  disabled={!ready || submitting.value}
+                  loading={submitting.value}
+                >
+                  {t(submitting.value ? 'rail.creating' : 'rail.create')}
+                </FButton>
+                <FButton variant="secondary" type="button" disabled={submitting.value} onClick={props.onCancel}>
+                  {t('rail.cancel')}
+                </FButton>
+              </div>
+            </form>
+          </FCard>
+        </section>
+      );
+    };
+  },
+  { name: 'NewSessionPage', props: ['onCreated', 'onCancel'] },
+);

@@ -1,4 +1,8 @@
-import { parseLanguage } from "./LocalCommands";
+import {
+  activateSessionCommand,
+  parseLanguage,
+  parseSessionId,
+} from "./LocalCommands";
 import { translator, systemLanguage } from "./TerminalLanguage";
 import { NewSessionView, type SessionChoices } from "./NewSessionView";
 import { launchOptions } from "./TerminalConfiguration";
@@ -243,7 +247,7 @@ async function main() {
         session.bind(client);
         if (typeof username === "string") session.authenticated(username);
         const selected = await profiles.session(origin, workspace, userId);
-        if (selected) await session.submit(`/session resume ${selected}`);
+        if (selected) await session.submit(activateSessionCommand(selected));
       }
     })()
       .catch((error) => {
@@ -284,16 +288,13 @@ async function main() {
     if (raw.trim() === "/session activate") {
       if (session.getSnapshot().active || session.getSnapshot().interaction)
         return false;
-      const name = await session.input(t("Session name:"), {
+      const id = await session.input(t("Session ID (Tab to choose):"), {
         completionPrefix: "/session activate ",
         validate: (value) => {
-          if (!value.trim()) throw new Error("Enter a session name.");
+          activateSessionCommand(value);
         },
       });
-      if (name !== undefined)
-        await session.submit(
-          `/session activate ${JSON.stringify(name.trim())}`,
-        );
+      if (id !== undefined) await session.submit(activateSessionCommand(id));
       return true;
     }
     if (raw.trim() === "/new" || raw.trim() === "/session create") {
@@ -428,17 +429,18 @@ async function main() {
             // Creation succeeded: leave the form before attaching so a reconnect cannot duplicate POST.
             creatingSession = false;
             renderTerminal();
-            if (
-              typeof created.id !== "string" ||
-              !/^[0-9a-f-]{36}$/i.test(created.id)
-            ) {
+            const id =
+              typeof created.id === "string"
+                ? parseSessionId(created.id)
+                : undefined;
+            if (id === undefined) {
               session.report(
                 "Session created, but its returned ID was invalid. Use /session list to find it.",
               );
               return;
             }
             session.inform(`Created ${created.name}.`);
-            if (!(await session.submit(`/session resume ${created.id}`)))
+            if (!(await session.submit(activateSessionCommand(id))))
               session.report(
                 "Session created; reconnect and select it from /session list.",
               );

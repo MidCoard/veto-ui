@@ -48,8 +48,8 @@ export function createUser(
 
 // ---- Sessions ----
 
-export function listSessionAgents(name: string, signal?: AbortSignal): Promise<SessionAgent[]> {
-  return apiRequest(`/api/sessions/${encodeURIComponent(name)}/agents`, { signal });
+export function listSessionAgents(sessionId: string, signal?: AbortSignal): Promise<SessionAgent[]> {
+  return apiRequest(`/api/sessions/${encodeURIComponent(sessionId)}/agents`, { signal });
 }
 
 export function listSessions(): Promise<SessionEntity[]> {
@@ -65,13 +65,13 @@ export function deleteSession(sessionId: string): Promise<void> {
 }
 
 /** Persisted turns for a session — used to rebuild the ledger on selection. */
-export function getSessionHistory(name: string, signal?: AbortSignal): Promise<HistoryTurn[]> {
-  return apiRequest<HistoryTurn[]>(`/api/sessions/${encodeURIComponent(name)}/history`, { signal });
+export function getSessionHistory(sessionId: string, signal?: AbortSignal): Promise<HistoryTurn[]> {
+  return apiRequest<HistoryTurn[]>(`/api/sessions/${encodeURIComponent(sessionId)}/history`, { signal });
 }
 
 /** Complete append-only trace with projection state for records superseded by rewind. */
-export function getSessionRecords(name: string, signal?: AbortSignal): Promise<SessionRecordsView> {
-  return apiRequest<SessionRecordsView>(`/api/sessions/${encodeURIComponent(name)}/records`, { signal });
+export function getSessionRecords(sessionId: string, signal?: AbortSignal): Promise<SessionRecordsView> {
+  return apiRequest<SessionRecordsView>(`/api/sessions/${encodeURIComponent(sessionId)}/records`, { signal });
 }
 
 // ---- System ----
@@ -84,8 +84,8 @@ export function getSystemInfo(): Promise<SystemInfo> {
 // ---- HITL vetoes ----
 
 /** Tool calls currently parked awaiting a human decision for this session. */
-export function listVetoes(name: string, signal?: AbortSignal): Promise<PendingVeto[]> {
-  return apiRequest<PendingVeto[]>(`/api/sessions/${encodeURIComponent(name)}/vetoes`, { signal });
+export function listVetoes(sessionId: string, signal?: AbortSignal): Promise<PendingVeto[]> {
+  return apiRequest<PendingVeto[]>(`/api/sessions/${encodeURIComponent(sessionId)}/vetoes`, { signal });
 }
 
 // ---- Model tier profiles (/api/modeltiers) ----
@@ -121,15 +121,11 @@ export function getTierBindings(profile: string): Promise<TierBinding[]> {
  * wire strings ("0.7", "8192"); empty string clears baseUrl. 400 carries a
  * "field: reason" message.
  */
-export function putTierBinding(
-  profile: string,
-  tier: ModelTier,
-  fields: Record<string, string>,
-): Promise<void> {
-  return apiRequest<void>(
-    `/api/modeltiers/${encodeURIComponent(profile)}/bindings/${encodeURIComponent(tier)}`,
-    { method: 'PUT', body: fields },
-  );
+export function putTierBinding(profile: string, tier: ModelTier, fields: Record<string, string>): Promise<void> {
+  return apiRequest<void>(`/api/modeltiers/${encodeURIComponent(profile)}/bindings/${encodeURIComponent(tier)}`, {
+    method: 'PUT',
+    body: fields,
+  });
 }
 
 // ---- Vault notes (/api/vault/notes) ----
@@ -179,4 +175,16 @@ export function browseFs(path?: string): Promise<FsBrowseResponse> {
 /** Creates one new directory under an existing parent; never replaces existing entries. */
 export function createFsDirectory(parent: string, name: string): Promise<{ path: string; expandable: boolean }> {
   return apiRequest('/api/fs/directories', { method: 'POST', body: { parent, name } });
+}
+
+export interface SessionOptions {
+  workspaceRequired: boolean;
+  workspaceRead: boolean;
+  workspaceWrite: boolean;
+  processExecution: boolean;
+  plugins: { id: string; name: string | null; toolCount: number }[];
+}
+
+export function getSessionOptions(signal?: AbortSignal) {
+  return apiRequest<SessionOptions>('/api/sessions/options', { signal });
 }

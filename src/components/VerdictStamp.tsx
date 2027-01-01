@@ -1,5 +1,3 @@
-import React from 'react';
-
 /**
  * VerdictStamp — the signature element of the Audit Ledger.
  * A small uppercase Space Mono chip with a double keyline (border + outline
@@ -21,10 +19,10 @@ const verdictStyles: Record<Verdict, string> = {
   PENDING: 'border-accent text-accent outline-accent bg-accent/10',
 };
 
-const VerdictStamp: React.FC<VerdictStampProps> = ({ verdict, className = '' }) => {
+const VerdictStamp = ({ verdict, className = '' }: VerdictStampProps) => {
   return (
     <span
-      className={[
+      class={[
         'inline-block select-none px-2 py-0.5 rounded-[3px]',
         'font-display text-[11px] font-bold uppercase tracking-widest',
         'border outline outline-1 outline-offset-2',

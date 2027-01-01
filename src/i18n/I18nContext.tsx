@@ -1,4 +1,6 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createScope, readScope } from '../state/vue';
+import { computed, defineComponent, provide, shallowRef, watchEffect } from 'vue';
+
 import { setHttpErrorLocalizer } from '../api/client';
 import { en } from './en';
 import type { MessageKey } from './en';
@@ -37,7 +39,7 @@ export function translate(lang: Lang, key: MessageKey, params?: TranslateParams)
 export type Translate = (key: MessageKey, params?: TranslateParams) => string;
 
 // The transport layer's empty-body fallback follows the UI language too:
-// registered here (client.ts stays React-free); currentLang() reads
+// registered here (client.ts stays Vue-free); currentLang() reads
 // localStorage at call time, so it tracks language switches immediately.
 setHttpErrorLocalizer((status) => translate(currentLang(), 'error.requestFailed', { status }));
 
@@ -47,28 +49,32 @@ interface I18nContextValue {
   t: Translate;
 }
 
-const I18nContext = createContext<I18nContextValue | null>(null);
+const I18nContext = createScope<I18nContextValue | null>(null);
 
-export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [lang, setLangState] = useState<Lang>(currentLang);
-
-  const setLang = useCallback((next: Lang): void => {
-    localStorage.setItem(LANG_KEY, next);
-    setLangState(next);
-  }, []);
-
-  const t = useCallback<Translate>(
-    (key, params) => translate(lang, key, params),
-    [lang],
-  );
-
-  const value = useMemo<I18nContextValue>(() => ({ lang, setLang, t }), [lang, setLang, t]);
-
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
-};
+export const I18nProvider = defineComponent(
+  (_, { slots }) => {
+    const locale = shallowRef<Lang>(currentLang());
+    watchEffect(() => {
+      document.documentElement.lang = locale.value;
+    });
+    const setLang = (next: Lang) => {
+      localStorage.setItem(LANG_KEY, next);
+      locale.value = next;
+    };
+    provide(
+      I18nContext.key,
+      computed<I18nContextValue>(() => {
+        const lang = locale.value;
+        return { lang, setLang, t: (key, params) => translate(lang, key, params) };
+      }),
+    );
+    return () => slots.default?.();
+  },
+  { name: 'I18nProvider' },
+);
 
 export function useI18n(): I18nContextValue {
-  const context = useContext(I18nContext);
+  const context = readScope(I18nContext);
   if (context === null) {
     throw new Error('useI18n must be used within I18nProvider');
   }

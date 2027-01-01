@@ -36,7 +36,7 @@ its workspace comes from this launch. Creating does not run the model. Advanced
 parameterized backend commands remain available through `/help`.
 
 Use `/session list` to find sessions in this workspace, then
-`/session history <name> [limit]` to read one without activating its agent or
+`/session history <id> [limit]` to read one without activating its agent or
 requiring a model configuration. It shows the latest 40 effective primary-agent
 records by default (1–200 may be requested), after applying rewinds. Each record
 has its type and turn number. Values longer than 4,000 characters have an explicit
@@ -128,8 +128,9 @@ Inline preferences are client commands: `/language` and `/server` share Tab
 completion with backend commands. Language accepts `en`, `English`, `zh`, or `中文`.
 Invalid interactive input stays in the editor with its error at the bottom; Ctrl+C
 cancels without adding an error. A server address is validated and saved before the
-current connection closes. `/session activate` prompts for a name with Tab completion;
-`/session resume` still requires a UUID, and its hint states the distinction.
+current connection closes. `/session activate` prompts for a session UUID. Tab
+lists session IDs alongside display names, so sessions with the same name remain
+individually selectable. `/session list` shows both values.
 
 Slash commands show live hints and candidates while typing. Five candidates appear
 per page; Tab / Shift+Tab choose and insert candidates, automatically moving between

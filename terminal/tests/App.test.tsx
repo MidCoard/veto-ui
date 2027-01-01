@@ -644,11 +644,6 @@ test("invalid local input stays editable and cancellation is not an error", asyn
     expect(session.getSnapshot().messages).toEqual([]);
     expect(parseLanguage("中文")).toBe("zh");
     expect(parseLanguage("English")).toBe("en");
-    const hint = await session.query("hint", "/session resume ");
-    expect(hint).toMatchObject({
-      type: "hint_result",
-      hint: { placeholder: "<UUID>" },
-    });
   } finally {
     await act(async () => {
       await view.dispose();

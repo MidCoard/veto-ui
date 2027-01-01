@@ -6,13 +6,13 @@
  * drives the same state.
  */
 
-import { useSyncExternalStore } from 'react';
+import { shallowRef } from 'vue';
 
 export type Theme = 'dark' | 'light';
 
 const THEME_KEY = 'veto.theme';
 
-const listeners = new Set<() => void>();
+const current = shallowRef(getTheme());
 
 export function getTheme(): Theme {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
@@ -21,7 +21,7 @@ export function getTheme(): Theme {
 export function setTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme;
   localStorage.setItem(THEME_KEY, theme);
-  listeners.forEach((listener) => listener());
+  current.value = theme;
 }
 
 export function toggleTheme(): Theme {
@@ -32,13 +32,7 @@ export function toggleTheme(): Theme {
 
 /** Shared reactive theme state for every theme control in the app. */
 export function useTheme(): Theme {
-  return useSyncExternalStore(
-    (onStoreChange) => {
-      listeners.add(onStoreChange);
-      return () => listeners.delete(onStoreChange);
-    },
-    getTheme,
-  );
+  return current.value;
 }
 
 /**
@@ -47,5 +41,5 @@ export function useTheme(): Theme {
  */
 export function initTheme(): void {
   const stored = localStorage.getItem(THEME_KEY);
-  document.documentElement.dataset.theme = stored === 'light' ? 'light' : 'dark';
+  current.value = document.documentElement.dataset.theme = stored === 'light' ? 'light' : 'dark';
 }

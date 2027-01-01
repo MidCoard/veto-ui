@@ -88,7 +88,7 @@ export interface FsBrowseResponse {
   canCreate: boolean;
 }
 
-// ---- HITL vetoes (/api/sessions/{name}/vetoes) ----
+// ---- HITL vetoes (/api/sessions/{sessionId}/vetoes) ----
 
 /** A parked tool call awaiting a human decision. Option names are backend enums. */
 export interface PendingVeto {
@@ -96,6 +96,7 @@ export interface PendingVeto {
   agentId: string;
   callId: string;
   toolName: string;
+  scenario: string;
   args: Record<string, unknown>;
   options: string[];
   /** Screening danger level (backend Danger enum name); undefined when not screened. */
@@ -142,11 +143,11 @@ export interface HistoryTurn {
   turnNumber: number;
   type: TurnType;
   payload: Record<string, unknown>;
-  /** ISO-8601; present on the GET /api/sessions/{name}/history wire shape. */
+  /** ISO-8601; present on the GET /api/sessions/{sessionId}/history wire shape. */
   timestamp?: string;
 }
 
-/** One append-only event from GET /api/sessions/{name}/records, with projection state. */
+/** One append-only event from GET /api/sessions/{sessionId}/records, with projection state. */
 export interface SessionRecord {
   llmUsage?: LlmUsage[];
   usedTokens?: number | null;

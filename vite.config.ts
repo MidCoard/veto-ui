@@ -1,9 +1,25 @@
 import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
+import vueJsx from '@vitejs/plugin-vue-jsx';
+import { readFileSync, readdirSync } from 'node:fs';
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [vueJsx({ enableObjectSlots: false }), {
+    name: 'focess-ui-notices',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'licenses/focess-ui.txt',
+        source: readFileSync('node_modules/@focess/ui/LICENSE'),
+      });
+      const directory = 'node_modules/@focess/ui/dist/licenses';
+      for (const name of readdirSync(directory)) {
+        if (name.startsWith('focess-ui-') && name.endsWith('.txt')) {
+          this.emitFile({ type: 'asset', fileName: 'licenses/' + name, source: readFileSync(directory + '/' + name) });
+        }
+      }
+    },
+  }],
   test: {
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     environment: 'jsdom',
@@ -18,13 +34,13 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks: {
-          react: ['react', 'react-dom'],
-          markdown: ['react-markdown', 'remark-gfm'],
-          syntax: ['react-syntax-highlighter'],
+          vue: ['vue', '@focess/ui'],
+          markdown: ['remark-parse', 'remark-rehype', 'remark-gfm'],
+          syntax: ['refractor'],
         },
       },
     },

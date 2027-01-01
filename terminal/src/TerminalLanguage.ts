@@ -7,8 +7,9 @@ export const systemLanguage = (): TerminalLanguage =>
 const chinese: Record<string, string> = {
   "Choose English or 中文 (en / zh).": "请输入 English、中文、en 或 zh。",
   "Type your reply…": "输入内容…",
-  "Session name:": "会话名称：",
-  "Enter a session name.": "请输入会话名称。",
+  "Session ID (Tab to choose):": "会话 ID（按 Tab 选择）：",
+  "Enter a session ID from /session list.":
+    "请输入 /session list 中的会话 ID。",
   "Backend address:": "后端地址：",
   "Choose en or zh.": "请输入 en 或 zh。",
   "Backend address": "后端地址",

@@ -1,26 +1,26 @@
 # Frontend plugin API
 
-`api.ts` defines the version 1 browser contract. A backend plugin registers a
-`FrontendExtension` on `StandardExtensionPoints.FRONTEND`, containing a
+`api.ts` defines the version 2 browser contract. A backend plugin registers a
+`FrontendExtension` on `StandardContributionPoints.FRONTEND`, containing a
 self-contained ES module and an action handler. The authenticated session catalog
 supplies only modules from that session's selected plugins. It is independent of
 model tools and conversation payloads.
 
 The module exports synchronous `activate(host)`, optionally returning a cleanup
-function. Use `host.React` for React components and hooks, so the plugin shares
-the application's React instance. Compile TypeScript/JSX before packaging; bundle
-other dependencies into the module. Bare or relative imports are not resolved by
-the blob module loader. Do not bundle another React instance.
+function. Use `host.components.Button` for Focess UI actions. Use the application's Vue runtime through `host.Vue`. Compile JSX to
+`h` calls before packaging and bundle any other dependencies. The blob loader
+cannot resolve bare or relative imports. Use Vue lifecycle hooks in setup or
+`host.useSubscription()` for subscriptions that depend on rendered inputs.
 
 ```js
 export function activate(host) {
-  const { createElement: h, useState } = host.React;
-  host.registerReferenceRenderer('JOB', function Job({ reference, context }) {
-    const [details, setDetails] = useState(null);
-    return h('button', {
-      onClick: async () => setDetails(await context.invoke('status', { id: reference }))
-    }, details === null ? reference : String(details));
-  });
+  const { h, defineComponent, ref } = host.Vue;
+  host.registerReferenceRenderer('JOB', defineComponent((props) => {
+    const details = ref(null);
+    return () => h('button', {
+      async onClick() { details.value = await props.context.invoke('status', { id: props.reference }); }
+    }, details.value === null ? props.reference : String(details.value));
+  }, { props: ['reference', 'context'] }));
   host.registerPanel('jobs', 'conversation.footer', ({ context }) =>
     h('aside', null, context.session));
   return () => { /* dispose plugin-owned subscriptions, timers and resources */ };
@@ -49,5 +49,5 @@ packages. The server sends module source and action responses with `no-store`.
 
 Use the host's semantic CSS tokens and public `ui-button`, `veto-plugin-inline`,
 `veto-plugin-text`, and `veto-plugin-action` classes for consistent appearance.
-Custom React elements and event handlers are supported; the API currently offers
+Custom Vue elements and event handlers are supported; the API currently offers
 reference mounts and `conversation.footer`, not arbitrary app route replacement.

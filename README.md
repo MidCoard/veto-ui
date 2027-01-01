@@ -25,13 +25,15 @@ the sign-in page or **Settings → Preferences**; the selection is persisted in
   clears only after matching `RequestAccepted`. Rejection, timeout or uncertain
   disconnect preserves input; reconnect never replays submissions. REST execution
   snapshots own busy state and history owns captured conversation text.
-- **Records** — `GET /api/sessions/{name}/records` returns the complete append-only trace,
+- **Records** — `GET /api/sessions/{sessionId}/records` returns the complete append-only trace,
   including `AGENT_INIT`, rewind boundaries, records superseded by rewind, and aggregate
   tool usage. Superseded records remain visible with their projection state.
-- **Cancel** — `DeclineVetoes` declines pending approval waits in the selected
-  session and awaits correlated `Done`/`Error`. It does not interrupt an execution
-  that is not waiting for approval. Individual cards use exact `VetoResult` replies.
-
+- **Approvals** — cards identify the requesting agent. Each reply targets the displayed
+  session, agent, tool call and server sequence. Reconnecting refreshes pending choices
+  without replaying decisions. A policy block can only be declined.
+- **Decline approvals** — the browser sends `DeclineVetoes` for the selected session.
+  A confirmation appears only after the server acknowledges the request. The action
+  leaves work outside approval waits running.
 
 The browser connects directly to the configured backend port. `veto-core` allows
 the required CORS requests from local UI origins (`localhost`, `127.0.0.1`, and
@@ -85,14 +87,18 @@ flowchart LR
 
 ## Tech stack
 
-- React 18 + TypeScript (strict) + Vite
+- Vue 3.5 with TSX, Focess UI and TypeScript (strict) + Vite
 - TailwindCSS 3.4 (custom "Audit Ledger" token set)
-- react-markdown + remark-gfm, react-syntax-highlighter
+- unified, remark-gfm, remark-rehype and refractor
 - Native WebSocket client (`src/bus/VetoBus.ts`) with Hello/Welcome admission, outbound idle keepalives and bounded reconnect. Any send postpones the next heartbeat by 30 seconds; any valid server frame refreshes the independent 90-second receive-idle timeout. HeartbeatAck has no separate pending state or deadline.
 - Shared Veto/VetoResult approval frames; decisions wait for acknowledgement and are never replayed after reconnect
 - Vitest + Testing Library
 
 ## Getting started
+
+The browser and frontend plugin API v2 share Vue. Check out the matching Veto backend alongside this project as shown in the CI workflow. Session creation reads `GET /api/sessions/options`. A workspace-free deployment never prompts for server paths.
+
+The browser uses the public compiled package @focess/ui 0.13.3. The build includes its license and third-party notices in dist/licenses. No GitHub package token is required.
 
 ```bash
 npm install

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { shallowRef } from 'vue';
+import { useSubscription } from './vue';
 import { apiRequest } from '../api/client';
 import { subscribeSessionAction } from './sessionActions';
 
@@ -23,69 +24,71 @@ export interface SessionPluginEnvironment {
 }
 
 export const AVAILABLE_PLUGIN_ENVIRONMENT: SessionPluginEnvironment = {
-  plugins: [], missing: [], loading: false, failed: false, acknowledged: true,
+  plugins: [],
+  missing: [],
+  loading: false,
+  failed: false,
+  acknowledged: true,
   acknowledge: () => undefined,
   retry: () => undefined,
 };
 
 /** Acknowledgement lasts only while this session and exact unavailable package set stay mounted. */
-export function useSessionPluginEnvironment(sessionName: string | null, environmentEpoch?: string): SessionPluginEnvironment {
-  const [plugins, setPlugins] = useState<BoundPluginStatus[] | null>(null);
-  const [loading, setLoading] = useState(sessionName !== null);
-  const [failed, setFailed] = useState(false);
-  const [revision, setRevision] = useState(0);
-  const [acknowledgedSnapshot, setAcknowledgedSnapshot] = useState<string | null>(null);
-
-  useEffect(() => {
-    setAcknowledgedSnapshot(null);
-    setPlugins(null);
-    if (sessionName === null) {
-      setPlugins([]);
-      setLoading(false);
-      setFailed(false);
-      return;
-    }
-    const controller = new AbortController();
-    setLoading(true);
-    setFailed(false);
-    void apiRequest<BoundPluginStatus[]>(`/api/sessions/${encodeURIComponent(sessionName)}/plugins`, { signal: controller.signal })
-      .then(result => {
-        if (!controller.signal.aborted) setPlugins(result);
+export function useSessionPluginEnvironment() {
+  const load = useSubscription();
+  const observe = useSubscription();
+  const plugins = shallowRef<BoundPluginStatus[] | null>(null);
+  const loading = shallowRef(true);
+  const failed = shallowRef(false);
+  const revision = shallowRef(0);
+  const acknowledged = shallowRef<string | null>(null);
+  const retry = () => {
+    revision.value++;
+  };
+  return (sessionId: string | null, environmentEpoch?: string): SessionPluginEnvironment => {
+    load(() => {
+      acknowledged.value = null;
+      plugins.value = sessionId === null ? [] : null;
+      failed.value = false;
+      loading.value = sessionId !== null;
+      if (sessionId === null) return;
+      const controller = new AbortController();
+      const { signal } = controller;
+      void apiRequest<BoundPluginStatus[]>('/api/sessions/' + encodeURIComponent(sessionId) + '/plugins', {
+        signal,
       })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setPlugins(null);
-          setFailed(true);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [environmentEpoch, revision, sessionName]);
-
-  useEffect(() => {
-    if (sessionName === null) return;
-    const controller = new AbortController();
-    subscribeSessionAction(sessionName, 'plugin-frontend', () => setRevision(value => value + 1), controller.signal);
-    return () => controller.abort();
-  }, [sessionName]);
-
-  const missing = useMemo(() => (plugins ?? []).filter(plugin => !plugin.available), [plugins]);
-  const snapshot = useMemo(() => sessionName === null ? null : `${sessionName}:${missing
-    .map(plugin => `${plugin.id}@${plugin.version}#${plugin.revision}:${plugin.availability ?? 'UNKNOWN'}`)
-    .sort()
-    .join('|')}`, [missing, sessionName]);
-  const acknowledge = useCallback(() => setAcknowledgedSnapshot(snapshot), [snapshot]);
-  const retry = useCallback(() => setRevision(value => value + 1), []);
-
-  return {
-    plugins,
-    missing,
-    loading,
-    failed,
-    acknowledged: missing.length === 0 || acknowledgedSnapshot === snapshot,
-    acknowledge,
-    retry,
+        .then((result) => {
+          if (!signal.aborted) plugins.value = result;
+        })
+        .catch(() => {
+          if (!signal.aborted) failed.value = true;
+        })
+        .finally(() => {
+          if (!signal.aborted) loading.value = false;
+        });
+      return () => controller.abort();
+    }, [sessionId, revision.value, environmentEpoch]);
+    observe(() => {
+      if (sessionId === null) return;
+      const controller = new AbortController();
+      subscribeSessionAction(sessionId, 'plugin-frontend', retry, controller.signal);
+      return () => controller.abort();
+    }, [sessionId]);
+    const missing = (plugins.value ?? []).filter((plugin) => !plugin.available);
+    const snapshot = JSON.stringify([
+      sessionId,
+      missing.map((p) => [p.id, p.version, p.revision, p.availability]).sort(),
+    ]);
+    return {
+      plugins: plugins.value,
+      missing,
+      loading: loading.value,
+      failed: failed.value,
+      retry,
+      acknowledged: !missing.length || acknowledged.value === snapshot,
+      acknowledge: () => {
+        acknowledged.value = snapshot;
+      },
+    };
   };
 }

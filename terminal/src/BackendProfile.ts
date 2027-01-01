@@ -1,3 +1,4 @@
+import { parseSessionId } from "./LocalCommands";
 import type { TerminalLanguage } from "./TerminalLanguage";
 import { mkdir, readFile, writeFile, rename, chmod } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -106,17 +107,18 @@ export class BackendProfiles {
     workspace: string,
     userId: string,
   ): Promise<string | undefined> {
-    return (
-      (await this.get(this.sessionKey(origin, workspace, userId))) || undefined
-    );
+    const stored = await this.get(this.sessionKey(origin, workspace, userId));
+    return stored ? parseSessionId(stored) : undefined;
   }
   async saveSession(
     origin: string,
     workspace: string,
     userId: string,
-    name?: string,
+    sessionId?: string,
   ) {
-    await this.put(this.sessionKey(origin, workspace, userId), name ?? "");
+    const id = sessionId === undefined ? "" : parseSessionId(sessionId);
+    if (id === undefined) throw new Error("Invalid session ID.");
+    await this.put(this.sessionKey(origin, workspace, userId), id);
   }
   private key(origin: string) {
     return (

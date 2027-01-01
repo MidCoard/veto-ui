@@ -32,6 +32,9 @@ export class SessionResource<T> {
     };
   };
 
+  /** A live event can supersede an in-flight read before its follow-up starts. */
+  get current(): boolean { return this.applied === this.generation; }
+
   get observed(): boolean { return this.listeners.size > 0; }
 
   invalidate = (): void => {
